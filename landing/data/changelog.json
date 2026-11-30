@@ -1,6 +1,13 @@
 {
-  "latest": "1.98.6",
+  "latest": "1.98.7",
   "entries": [
+    {
+      "version": "1.98.7",
+      "date": "2026-11-30",
+      "title": "One background loop, not hundreds",
+      "preview": "Old app revisions kept running background work in parallel; now only the live one does, so replies stay fast and quiet.",
+      "summary": "A follow-up to the same day's operations release, found by measuring it live. Old deployed versions of the app were never retired, and each kept one warm copy running its own background quality checks, scans and summaries - hundreds of copies doing the same work in parallel. They have been removed (only the live version remains), which immediately cut the background AI traffic by about eighty percent and freed the database connections that made replies feel slow. A new guard also makes this impossible to repeat: an old copy of the app now recognises it is no longer the live version and stands down from all background work, and it can never overwrite the record of which version is live. Nothing about your records, reports, reminders or billing changes."
+    },
     {
       "version": "1.98.6",
       "date": "2026-11-30",

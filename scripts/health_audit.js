@@ -25,6 +25,7 @@ const STATLESS_SUITES = [
   'test_vehicle_documents.js',
   'test_driver_profile_onboarding.js',
   'test_dunning_reengagement.js',
+  'test_revision_guard.js',
   'test_followups.js',
   'test_subscription_billing.js',
   // v1.70.0 — per-purpose tier overrides (mechanical -> Haiku, canary-honored intent_classify).

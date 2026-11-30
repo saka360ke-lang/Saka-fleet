@@ -2,6 +2,7 @@ import fs from 'node:fs';
 // v1.72.1 (P2-6) — config reads/writes ride the dual-window service.
 import { readConfig, writeConfig } from './systemConfigService.js';
 import { CONFIG_KEY_DEPLOY_LAST_REVISION } from './systemConfigKeys.js';
+import { isStaleRevision } from './revisionGuard.js';
 
 /**
  * Saka Fleet — "deployment is LIVE" announcement (v1.25.7).
@@ -45,6 +46,12 @@ export async function announceRevisionLive({ supabase, revision, version = readR
     // marker and re-announce the same revision.
     const lastRevision = await readConfig(supabase, CONFIG_KEY_DEPLOY_LAST_REVISION);
     if (lastRevision === revision) return { sent: false, reason: 'already announced' };
+    // v1.98.7 — never downgrade the marker: a restarted OLD revision must not
+    // re-label the fleet (the stale-revision background guard depends on
+    // monotonicity; a downgrade would re-arm that revision's own loops).
+    if (isStaleRevision({ ownRevision: revision, latestRevision: lastRevision })) {
+      return { sent: false, reason: 'superseded' };
+    }
     const markerWrite = await writeConfig(supabase, CONFIG_KEY_DEPLOY_LAST_REVISION, revision);
     // v1.32.2 — a missing onConflict silently failed the upsert, so the marker
     // stayed frozen at the 2026-10-28 revision and every boot re-announced.

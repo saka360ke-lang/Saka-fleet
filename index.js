@@ -54,6 +54,7 @@ import { runConvEvalTick } from './src/workers/convEval.js';
 import { sendEvalDigest } from './src/services/evalDigest.js';
 import { ensureConvEvalTable, getConvEvalConfig } from './src/services/convEval.js';
 import { announceRevisionLive } from './src/services/deployLiveAlert.js';
+import { backgroundLoopsAllowed } from './src/services/revisionGuard.js';
 import { resolveProactiveMode } from './src/services/proactiveTemplates.js';
 import {
   ensureAiModelRegistryTables,
@@ -299,7 +300,9 @@ setInterval(() => {
 // account extension-offer dispatch, T-24h, T-0 expiry -> Free with PAUSED
 // vehicles, and the 15-day winback. ONE worker since v1.16.0: the legacy
 // VIN-bound reminder worker was retired so trials never double-message.
-setInterval(() => {
+setInterval(async () => {
+  // v1.98.7 — only the CURRENT revision runs background loops (zombie guard).
+  if (!(await backgroundLoopsAllowed(supabase))) return;
   runTrialLifecycleSweep({ supabase, sendWhatsAppFn: sendMetaWhatsAppMessage }).catch(err => {
     console.error('[Worker] Error processing trial lifecycle sweep:', err);
   });
@@ -1001,6 +1004,8 @@ fastify.post('/api/cron/check-reminders', async (request, reply) => {
 let lastMorningBriefingDate = null;
 async function checkMorningBriefingSchedule() {
   try {
+    // v1.98.7 — zombie guard: only the current revision briefs.
+    if (!(await backgroundLoopsAllowed(supabase))) return;
     const now = new Date();
     // Kenya / East Africa Time is UTC+3
     const nairobiHour = (now.getUTCHours() + 3) % 24;
@@ -1091,6 +1096,8 @@ let remediationScanInFlight = false;
 
 async function runRemediationScanTick() {
   if (remediationScanInFlight) return;
+  // v1.98.7 — zombie guard: only the current revision scans.
+  if (!(await backgroundLoopsAllowed(supabase))) return;
   remediationScanInFlight = true;
   try {
     await runRemediationScan(supabase);
@@ -1104,7 +1111,8 @@ async function runRemediationScanTick() {
 }
 
 setInterval(runRemediationScanTick, Math.max(15000, REMEDIATION_SCAN_INTERVAL_MS));
-setInterval(() => {
+setInterval(async () => {
+  if (!(await backgroundLoopsAllowed(supabase))) return; // v1.98.7 zombie guard
   refreshRemediationSynthesis(supabase).catch((err) => {
     console.warn('[Remediation Synthesis Warning]:', err.message);
   });
@@ -1168,8 +1176,10 @@ setInterval(() => {
 const convEvalBootConfig = getConvEvalConfig();
 console.log(`[ConversationEval] enabled=${String(process.env.CONV_EVAL_ENABLED || 'off')} heal=${String(process.env.CONV_EVAL_HEAL_ENABLED || 'off')} intervalMs=${convEvalBootConfig.intervalMs} maxCases=${convEvalBootConfig.maxCases} judge=${convEvalBootConfig.judgeProvider}`);
 let convEvalTickInFlight = false;
-const runConvEvalGuarded = () => {
+const runConvEvalGuarded = async () => {
   if (convEvalTickInFlight) return;
+  // v1.98.7 — zombie guard: an old revision must never judge (or burn AI calls).
+  if (!(await backgroundLoopsAllowed(supabase))) return;
   convEvalTickInFlight = true;
   runConvEvalTick(supabase)
     .then((result) => {
@@ -1189,8 +1199,9 @@ setInterval(runConvEvalGuarded, convEvalBootConfig.intervalMs);
 // failures never ping on their own; judge-error alerts stay immediate.
 if (convEvalBootConfig.digestHours > 0) {
   let digestInFlight = false;
-  const runEvalDigestGuarded = () => {
+  const runEvalDigestGuarded = async () => {
     if (digestInFlight) return;
+    if (!(await backgroundLoopsAllowed(supabase))) return; // v1.98.7 zombie guard
     digestInFlight = true;
     sendEvalDigest({ supabase, hours: convEvalBootConfig.digestHours })
       .then((result) => {
@@ -1211,6 +1222,8 @@ if (convEvalBootConfig.digestHours > 0) {
 
 async function checkRemediationDigestSchedule() {
   try {
+    // v1.98.7 — zombie guard: only the current revision digests.
+    if (!(await backgroundLoopsAllowed(supabase))) return;
     const now = new Date();
     const nairobiHour = (now.getUTCHours() + 3) % 24;
     const nairobiMinute = now.getUTCMinutes();
