@@ -1,8 +1,0 @@
-ERROR: (gcloud) The project property must be set to a valid project ID, [$_] is not a valid project ID.
-To set your project, run:
-
-  $ gcloud config set project PROJECT_ID
-
-or to unset it, run:
-
-  $ gcloud config unset project
