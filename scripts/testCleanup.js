@@ -1,6 +1,7 @@
 import dotenv from 'dotenv';
 dotenv.config();
 import { createClient } from '@supabase/supabase-js';
+import { createResilientClient } from '../src/services/supabaseClient.js';
 
 /**
  * Permanent rule (see .clinerules / SAKA_FLEET_ARCHITECTURE.md §20):
@@ -40,8 +41,11 @@ export const KNOWN_TEST_VINS = [
 ];
 
 export function createTestSupabaseClient() {
-  if (!process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_KEY) return null;
-  return createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY);
+  // v1.98.9 — live suites must never HANG the health gate: the shared test
+  // client now carries the production resilient fetch (SUPABASE_TIMEOUT_MS +
+  // one pool-stall retry). Live 2026-11-30: a Supavisor stall inside
+  // `npm run health` left a suite awaiting forever twice.
+  return createResilientClient();
 }
 
 function phoneVariants(phone) {

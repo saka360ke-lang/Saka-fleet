@@ -29,7 +29,7 @@ import {
 } from './src/services/entryLedger.js';
 // v1.71.1 (P2-5) — the module namespace proves the dead export is gone.
 import * as entryLedgerModule from './src/services/entryLedger.js';
-import { runWithCleanup } from './scripts/testCleanup.js';
+import { runWithCleanup, createTestSupabaseClient } from './scripts/testCleanup.js';
 
 const OWNER_PHONE = '+254799123458';
 const TEST_VIN = 'JT111UJ800012399';
@@ -279,7 +279,9 @@ console.log('--- Test 0: ledger scoping by asset nickname ---');
     console.log('\n⚠️ Supabase credentials missing — live round-trip skipped.');
     return;
   }
-  const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY);
+  // v1.98.9 — the resilient test client bounds every request (a Supavisor stall
+  // fails fast instead of hanging the health gate forever).
+  const supabase = createTestSupabaseClient() || createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY);
   console.log('\n--- Test 7: live edit -> delete -> restore round-trip ---');
 
   const { data: owner, error: ownerErr } = await supabase.from('profiles').insert([{

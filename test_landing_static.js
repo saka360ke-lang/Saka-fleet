@@ -560,6 +560,35 @@ console.log('\n--- Test 24: cookie banner z-order + mobile safety (v1.96.8) ---'
     'the attention pulse is wired to the banner');
   check(/@media \(prefers-reduced-motion: reduce\)\s*\{\s*\.cookie-banner\.attention\s*\{\s*animation:\s*none;\s*\}\s*\}/.test(css),
     'the pulse respects reduced motion');
+
+  // v1.98.9 — unmissable consent: the scroll re-show fires at 30% ONLY while no
+  // recorded choice exists, restarts the pulse, and removes itself (one-shot).
+  check(/addEventListener\('scroll', onScroll, \{ passive: true \}\)/.test(cookieJs),
+    'the consent script arms one passive scroll listener (v1.98.9)');
+  check(/if \(read\(\)\) \{ fired = true; window\.removeEventListener\('scroll', onScroll\); return; \}/.test(cookieJs),
+    'the scroll re-show respects the recorded consent gate (a prior accept can never resurrect the banner)');
+  check(/ratio >= 0\.3/.test(cookieJs) && /showBanner\(\);/.test(cookieJs),
+    'the banner re-shows with a fresh pulse at 30% scrolled (v1.98.9)');
+  check(/banner\.classList\.remove\('attention'\);[\s\S]{0,120}void banner\.offsetWidth;[\s\S]{0,80}banner\.classList\.add\('attention'\)/.test(cookieJs),
+    'showBanner restarts the pulse on every trigger (re-adding a present class would not replay it)');
+  check(/setTimeout\(showBanner, 800\);[\s\S]{0,220}armScrollReshow\(\);/.test(cookieJs),
+    'the scroll listener is armed only on the no-consent path');
+}
+
+console.log('\n--- Test 24b: dark country selector + unmissable consent buttons (v1.98.9) ---');
+{
+  check(/:root\s*\{[^}]*color-scheme:\s*dark/.test(css),
+    'the landing declares color-scheme: dark for native controls (v1.98.9)');
+  check(/select option\s*\{[^}]*background-color:\s*#0A0A0C[^}]*color:\s*#E8E9EB/.test(css),
+    'the open option list is dark with light text (works even without color-scheme support)');
+  check(/select\s*\{[^}]*accent-color:\s*var\(--lime\)/.test(css),
+    'the selected option highlight uses the lime accent');
+  check(/\.cookie-banner \.btn-primary\s*\{[^}]*background:\s*var\(--lime\)[^}]*color:\s*var\(--ink\)/.test(css),
+    'the banner Accept button is lime with ink text (v1.98.9)');
+  check(/\.cookie-actions \.btn\s*\{[^}]*min-height:\s*44px/.test(css),
+    'banner buttons are at least 44px tall on desktop too (WCAG tap target)');
+  check(/\.cookie-actions\s*\{[^}]*flex-direction:\s*column/.test(css) && /\.cookie-actions \.btn\s*\{[^}]*width:\s*100%/.test(css),
+    'phones stack the banner buttons full-width (v1.98.9)');
 }
 
 console.log('\n--- Test 25: GTM served first-party from gtm.sakafleet.com (v1.96.9) ---');

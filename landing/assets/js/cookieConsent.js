@@ -115,8 +115,38 @@
   // v1.96.8 — the banner rides above every overlay (CSS z-index 9999) and the
   // `attention` pulse draws the eye to the bottom of the screen when the signup
   // gate re-opens it. Any choice (accept / settings / save) ends the pulse.
-  function showBanner() { banner.classList.add('show'); banner.classList.add('attention'); }
+  // v1.98.9 — the pulse RESTARTS on every trigger (re-adding an already-present
+  // class does not replay a CSS animation).
+  function showBanner() {
+    banner.classList.add('show');
+    banner.classList.remove('attention');
+    void banner.offsetWidth; /* restart cookie-pulse on every trigger */
+    banner.classList.add('attention');
+  }
   function hideBanner() { banner.classList.remove('show'); banner.classList.remove('attention'); }
+
+  // v1.98.9 — unmissable consent: once 30% of the page has been scrolled with NO
+  // recorded choice, re-assert the banner with a fresh lime pulse. The guard is
+  // the SAME versioned consent gate as `window.__sakaCookies.chosen()`, so a
+  // choice made before the 30% mark can never resurrect the banner (and a stale
+  // older-version record does not count as chosen). One-shot: the listener is
+  // removed on the first fire, or as soon as a choice exists.
+  function armScrollReshow() {
+    var fired = false;
+    function onScroll() {
+      if (fired) return;
+      if (read()) { fired = true; window.removeEventListener('scroll', onScroll); return; }
+      var doc = document.documentElement;
+      var total = doc.scrollHeight - window.innerHeight;
+      var ratio = total > 0 ? doc.scrollTop / total : 1;
+      if (ratio >= 0.3) {
+        fired = true;
+        showBanner();
+        window.removeEventListener('scroll', onScroll);
+      }
+    }
+    window.addEventListener('scroll', onScroll, { passive: true });
+  }
   function openSettings() {
     var saved = read();
     $('cookiePrefs').checked = Boolean(saved && saved.preferences);
@@ -164,5 +194,8 @@
     applyConsent(savedConsent);
   } else {
     setTimeout(showBanner, 800);
+    // v1.98.9 — a user who scrolls immediately must not be able to miss the
+    // choice; the re-show respects the consent gate inside onScroll().
+    armScrollReshow();
   }
 })();

@@ -1,6 +1,13 @@
 {
-  "latest": "1.98.8",
+  "latest": "1.98.9",
   "entries": [
+    {
+      "version": "1.98.9",
+      "date": "2026-11-30",
+      "title": "Cleaner country picker, unmissable cookie choice",
+      "preview": "The country dropdown now matches the dark theme, and the cookie choice is easy to see while you browse.",
+      "summary": "Two small polish fixes on the website. The country-code dropdown used to open as a bright white list that clashed with the dark form; it now opens dark, with the selected country highlighted in Saka's lime. And the cookie choice - accept all, or settings to reject non-essential - used to sit quietly at the bottom of the screen; if you scroll before choosing, it now reappears with a gentle lime pulse so it is impossible to miss. The Accept button is lime, both buttons are thumb-sized on a phone, and once you have made a choice the banner never returns. Nothing about your records, reports, reminders or billing changes."
+    },
     {
       "version": "1.98.8",
       "date": "2026-11-30",
