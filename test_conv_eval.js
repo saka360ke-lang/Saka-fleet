@@ -374,13 +374,33 @@ function digestMock(state) {
   };
 }
 const digestNow = new Date('2026-11-05T18:00:00Z');
-const dueState = { configRows: [], runs: digestRuns, audits: [], upserts: [] };
+// v1.98.6 — the window fixture carries the eval audits so the digest is
+// ACTIONABLE (refusals + a proposal); a clean window is asserted separately.
+const dueState = { configRows: [], runs: digestRuns, audits: digestAudits, upserts: [] };
 const duePingArgs = [];
 const dueSent = await sendEvalDigest({ supabase: digestMock(dueState), hours: 6, now: digestNow, email: async () => true, whatsapp: async (...args) => { duePingArgs.push(args); return true; } });
 check(dueSent.sent === true && dueSent.emailed === true, 'a due digest is emailed');
 check(dueState.upserts.length === 1 && dueState.upserts[0].key === EVAL_DIGEST_CONFIG_KEY, 'a SENT digest stores the dispatch time (window consumed)');
 check(dueState.audits.some((row) => row.action === 'CONV_EVAL_DIGEST_SENT'), 'the digest dispatch is audited');
 check(duePingArgs.length === 1 && duePingArgs[0][2] === 'eval_digest_ping', 'the digest ping carries the eval_digest_ping template kind');
+// v1.98.6 — a CLEAN window emails its record and never pings.
+const cleanState = {
+  configRows: [],
+  runs: digestRuns.filter((row) => row.status === 'passed'),
+  audits: [],
+  upserts: []
+};
+const cleanPings = [];
+const cleanSent = await sendEvalDigest({ supabase: digestMock(cleanState), hours: 6, now: digestNow, email: async () => true, whatsapp: async (...args) => { cleanPings.push(args); return true; } });
+check(cleanSent.sent === true && cleanSent.emailed === true, 'a clean window still emails its record');
+check(cleanPings.length === 0 && cleanSent.pingSkipped === 'not_actionable', 'a clean window never pings WhatsApp (v1.98.6)');
+check(cleanSent.actionable === false && dueSent.actionable === true, 'actionability separates the clean window from the refusal window');
+process.env.EVAL_DIGEST_PING_ACTIONABLE_ONLY = 'off';
+const restoreState = { configRows: [], runs: digestRuns.filter((row) => row.status === 'passed'), audits: [], upserts: [] };
+const restorePings = [];
+const restored = await sendEvalDigest({ supabase: digestMock(restoreState), hours: 6, now: digestNow, email: async () => true, whatsapp: async (...args) => { restorePings.push(args); return true; } });
+check(restored.pinged === true && restorePings.length === 1, 'EVAL_DIGEST_PING_ACTIONABLE_ONLY=off restores the ping-every-window behaviour');
+delete process.env.EVAL_DIGEST_PING_ACTIONABLE_ONLY;
 const recentState = { configRows: [{ key: EVAL_DIGEST_CONFIG_KEY, value: '2026-11-05T17:00:00Z' }], runs: digestRuns, audits: [], upserts: [] };
 const recentSent = await sendEvalDigest({ supabase: digestMock(recentState), hours: 6, now: digestNow, email: async () => true, whatsapp: async () => true });
 check(recentSent.sent === false && recentSent.reason === 'not_due', 'an already-sent window never double-sends');
@@ -594,7 +614,9 @@ check(getConvEvalConfig({}).maxActiveRules === 30, 'the active-rule cap defaults
 check(getConvEvalConfig({}).rejudgeMargin === 0.1 && getConvEvalConfig({}).rejudgeMax === 5, 're-judge defaults: 0.10 margin, 5 extra calls');
 check(getConvEvalConfig({}).maxJudgeCallsPerTick === 24 && getConvEvalConfig({}).passStreak === 3 && getConvEvalConfig({}).restTicks === 5, 'spend defaults: 24 judge calls, 3-pass streak, 5-tick rest');
 check(getConvEvalConfig({}).maxRefusalsPerCase === 3 && getConvEvalConfig({}).refusalCooldownHours === 24, 'deterministic-lane defaults: 3 refusals, 24h cooldown');
-check(getConvEvalConfig({}).evalDailyCallAlert === 1500, 'the soft eval call alert defaults to 1500/day (0 = off)');
+check(getConvEvalConfig({}).evalDailyCallAlert === 8000, 'the eval call alert is a HARD anomaly cap (8000/day; 0 = off)');
+check(getConvEvalConfig({}).skipUnchanged === true && getConvEvalConfig({}).calibrationRestHours === 6, 'idempotency defaults: skip unchanged ON, calibration re-judged every 6h (v1.98.6)');
+check(getConvEvalConfig({ CONV_EVAL_SKIP_UNCHANGED: 'off' }).skipUnchanged === false, 'CONV_EVAL_SKIP_UNCHANGED=off restores every-tick judging');
 check(fs.readFileSync('scripts/run_conv_eval.js', 'utf8').includes('--case='), 'the eval CLI supports per-case curation');
 const totalCorpusIds = CONVERSATION_CASES.map((caseDef) => caseDef.id);
 check(totalCorpusIds.includes('capacity-trial-sixth-asset') && totalCorpusIds.includes('capacity-trial-refusal-loop'), 'the trial-capacity lane has pass + calibration cases');
@@ -611,9 +633,14 @@ check(CONVERSATION_CASES.some((caseDef) => (caseDef.tags || []).includes('trial-
 const downsizeCase = CONVERSATION_CASES.find((caseDef) => caseDef.id === 'trial-end-downsize-choice');
 check(Boolean(downsizeCase) && Array.isArray(downsizeCase.engineFacts) && downsizeCase.engineFacts.some((fact) => /Solo Pro/.test(fact)) && downsizeCase.engineFacts.some((fact) => /never delete/i.test(fact)), 'trial-end-downsize-choice declares engine_facts covering the plan fit and pause-never-delete contract (v1.73.1)');
 check(CONVERSATION_CASES.some((caseDef) => (caseDef.tags || []).includes('coupon')), 'coupon integrity has corpus coverage');
-for (const key of ['CONV_EVAL_MAX_JUDGE_CALLS_PER_TICK', 'CONV_EVAL_PASS_STREAK', 'CONV_EVAL_PASS_REST_TICKS', 'CONV_EVAL_MAX_REFUSALS_PER_CASE', 'CONV_EVAL_REFUSAL_COOLDOWN_HOURS', 'EVAL_DAILY_CALL_ALERT']) {
+for (const key of ['CONV_EVAL_MAX_JUDGE_CALLS_PER_TICK', 'CONV_EVAL_PASS_STREAK', 'CONV_EVAL_PASS_REST_TICKS', 'CONV_EVAL_MAX_REFUSALS_PER_CASE', 'CONV_EVAL_REFUSAL_COOLDOWN_HOURS', 'CONV_EVAL_SKIP_UNCHANGED', 'CONV_EVAL_CALIBRATION_REST_HOURS', 'EVAL_DIGEST_PING_ACTIONABLE_ONLY', 'EVAL_DAILY_CALL_ALERT']) {
   check(evalSection.keys.includes(key), `env registry carries ${key}`);
 }
+// v1.98.6 — the briefing absorbs the retired daily ping signals (zero tokens).
+const { formatBriefingOpsLine } = await import('./src/services/superadmin.js');
+check(/eval 24h: 42 calls \(~\$0\.12 approx\)/.test(formatBriefingOpsLine({ evalCalls: 42, evalCostUsd: 0.1234, activeRules: 30 })), 'the briefing ops line carries eval spend + active rules');
+check(formatBriefingOpsLine({}) === '', 'absent inputs render nothing (never invented)');
+check(/active prompt rules: 30/.test(formatBriefingOpsLine({ activeRules: 30 })) && !/eval 24h/.test(formatBriefingOpsLine({ activeRules: 30 })), 'the rules count renders without usage');
 check(fs.readFileSync('src/routes/whatsapp/messages.js', 'utf8').includes('voice_note_fallback'), 'the voice-note fallback lane is wired in the route');
 const emptyDigest = await handleConvEvalCommand(null, { mode: 'stats' });
 check(emptyDigest.reply.includes('No evaluation runs'), 'the stats command degrades cleanly without a database');

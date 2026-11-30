@@ -1176,6 +1176,33 @@ async function countRecentEvents(supabase, now, days) {
   }
 }
 
+/**
+ * v1.98.6 — pure quiet-digest gate. A scheduled digest sends only when there is
+ * something to say; `force` (operator/cron) and `dryRun` always pass through.
+ * Exported so the offline suite proves every branch without a send.
+ */
+export function shouldSkipQuietDigest({ force = false, dryRun = false, proposals = 0, unresolvedErrors = 0, lastSentIso = null, eventsSince = null } = {}) {
+  if (force || dryRun) return false;
+  if (Number(proposals) > 0) return false;
+  if (Number(unresolvedErrors) > 0) return false;
+  if (!lastSentIso) return false;
+  return Number(eventsSince) === 0;
+}
+
+/** Events (errors + friction) strictly after a timestamp; null = unreadable. */
+async function countEventsSince(supabase, sinceIso) {
+  if (!sinceIso) return null;
+  try {
+    const [errors, friction] = await Promise.all([
+      supabase.from('error_logs').select('*', { count: 'exact', head: true }).gte('created_at', sinceIso),
+      supabase.from('chat_friction_logs').select('*', { count: 'exact', head: true }).gte('detected_at', sinceIso)
+    ]);
+    return (errors.count || 0) + (friction.count || 0);
+  } catch {
+    return null;
+  }
+}
+
 
 /**
  * Twice-daily (adaptive) Superadmin digest: pending approvals + health snapshot.
@@ -1251,6 +1278,35 @@ export async function sendRemediationDigest(providedSupabase, { now = new Date()
     active_rules: activeRules || 0,
     scans: audit?.scan_count || 0
   };
+
+  // v1.98.6 — N2: a scheduled digest with nothing to report is noise (live
+  // 2026-11-30: an email + WhatsApp pair every morning with proposals: 0). The
+  // pure gate skips BOTH channels; the 08:00 briefing carries the health line.
+  // Reads run only when the gate could apply (force/dryRun never read).
+  let lastDigestIso = null;
+  let eventsSinceLast = null;
+  if (!force && !dryRun) {
+    lastDigestIso = await getConfigValue(supabase, DIGEST_LAST_SENT_KEY);
+    eventsSinceLast = lastDigestIso ? await countEventsSince(supabase, lastDigestIso) : null;
+  }
+  if (shouldSkipQuietDigest({
+    force,
+    dryRun,
+    proposals: proposals.length,
+    unresolvedErrors: unresolvedErrors || 0,
+    lastSentIso: lastDigestIso,
+    eventsSince: eventsSinceLast
+  })) {
+    return {
+      status: 'skipped',
+      reason: 'quiet_no_proposals',
+      proposals: 0,
+      frequency: nextFrequency,
+      health,
+      events_since_last: 0,
+      last_digest_at: lastDigestIso
+    };
+  }
 
   const dateLabel = new Intl.DateTimeFormat('en-GB', {
     timeZone: 'Africa/Nairobi',

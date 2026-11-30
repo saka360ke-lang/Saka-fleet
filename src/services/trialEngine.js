@@ -1401,6 +1401,134 @@ export async function processSilentReengagement({ supabase, sendWhatsAppFn, now 
   }
 }
 
+/* ------------------------------------------------------------------ */
+/* v1.98.6 — stalled-registration rescue (F1)                         */
+/* ------------------------------------------------------------------ */
+/**
+ * A first-contact user who never registered an asset is invisible to every
+ * later nudge: the 14-day re-engagement lane REQUIRES an active vehicle, so it
+ * can never reach them (live 2026-11-30: the Nissan-Juke account chatted on
+ * 11-28 and still had no vehicle). This ONE deterministic nudge closes that
+ * hole. The populations are disjoint, so the dedupe stamp
+ * (`profiles.reengage_nudged_at`) cannot suppress a legitimate future
+ * re-engagement: by the time an account owns a vehicle it is no longer a
+ * stalled registration.
+ */
+
+const STALLED_FALSY = new Set(['off', 'false', '0', 'no', 'disabled']);
+
+export const STALLED_REGISTRATION_MIN_HOURS = clampNumber(process.env.STALLED_REGISTRATION_MIN_HOURS, 6, 168, 24);
+export const STALLED_REGISTRATION_MAX_DAYS = clampNumber(process.env.STALLED_REGISTRATION_MAX_DAYS, 2, 30, 7);
+export const STALLED_REGISTRATION_MAX_PER_SWEEP = clampNumber(process.env.STALLED_REGISTRATION_MAX_PER_SWEEP, 1, 50, 10);
+
+/** Kill switch (STALLED_REGISTRATION_NUDGE_ENABLED, default on). */
+export function stalledRegistrationNudgeEnabled(env = process.env) {
+  const raw = env?.STALLED_REGISTRATION_NUDGE_ENABLED;
+  return !STALLED_FALSY.has(String(raw ?? 'on').toLowerCase());
+}
+
+/** Deterministic, warm, ONE-next-step copy (rules 31 + 60). */
+export function stalledRegistrationText({ ownerName } = {}) {
+  const name = String(ownerName || '').trim().split(/\s+/)[0] || 'there';
+  return `👋 Hi ${name} — your Saka account is ready, but there's no vehicle on it yet.\n\n` +
+    `Send a photo of your logbook (or type the plate, like _KDA 123A_) and I'll add it in one go — then fuel, costs and reminders all start working.\n\n` +
+    `Prefer the guided way? Just reply *register*.`;
+}
+
+/**
+ * Pure selection. A profile qualifies when it has a phone, is not deleted, was
+ * never nudged, was created between `minHours` and `maxDays` ago, owns NO live
+ * vehicle and is not the superadmin. Exported for the offline suite.
+ */
+export function selectStalledRegistrations({
+  profiles = [],
+  vehicleOwnerIds = new Set(),
+  now = new Date(),
+  superadminPhone = null,
+  minHours = STALLED_REGISTRATION_MIN_HOURS,
+  maxDays = STALLED_REGISTRATION_MAX_DAYS,
+  maxPerSweep = STALLED_REGISTRATION_MAX_PER_SWEEP
+} = {}) {
+  const nowMs = now instanceof Date ? now.getTime() : new Date(now).getTime();
+  const newest = nowMs - Number(minHours) * 60 * 60 * 1000;
+  const oldest = nowMs - Number(maxDays) * 24 * 60 * 60 * 1000;
+  const owners = vehicleOwnerIds instanceof Set ? vehicleOwnerIds : new Set(vehicleOwnerIds || []);
+  const out = [];
+  for (const profile of Array.isArray(profiles) ? profiles : []) {
+    if (!profile || !profile.id || !profile.phone_number) continue;
+    if (profile.deleted_at) continue;
+    if (profile.reengage_nudged_at) continue;
+    if (superadminPhone && profile.phone_number === superadminPhone) continue;
+    const createdAt = Date.parse(profile.created_at || '');
+    if (!Number.isFinite(createdAt) || createdAt > newest || createdAt < oldest) continue;
+    if (owners.has(profile.id)) continue;
+    out.push(profile);
+    if (out.length >= Number(maxPerSweep)) break;
+  }
+  return out;
+}
+
+/**
+ * The sweep. Reads candidates (one bounded page), excludes live-vehicle owners
+ * (one bounded read), sends ONE nudge per account and stamps the attempt even
+ * on refusal (never retried nightly). Never throws.
+ */
+export async function processStalledRegistrationNudges({ supabase, sendWhatsAppFn, now = new Date(), stats } = {}) {
+  if (!supabase || !sendWhatsAppFn) return;
+  if (!stalledRegistrationNudgeEnabled()) return;
+  const counters = stats || {};
+  try {
+    const newest = new Date(now.getTime() - STALLED_REGISTRATION_MIN_HOURS * 60 * 60 * 1000).toISOString();
+    const oldest = new Date(now.getTime() - STALLED_REGISTRATION_MAX_DAYS * 24 * 60 * 60 * 1000).toISOString();
+    const { data: profiles } = await supabase
+      .from('profiles')
+      .select('id,full_name,phone_number,reengage_nudged_at,created_at,deleted_at')
+      .lte('created_at', newest)
+      .gte('created_at', oldest)
+      .limit(100);
+    const ids = (profiles || []).map((profile) => profile.id).filter(Boolean);
+    let ownerIds = new Set();
+    if (ids.length) {
+      const { data: vehicles } = await supabase
+        .from('vehicles')
+        .select('owner_id')
+        .in('owner_id', ids)
+        .is('deleted_at', null);
+      ownerIds = new Set((vehicles || []).map((vehicle) => vehicle.owner_id).filter(Boolean));
+    }
+    const eligible = selectStalledRegistrations({
+      profiles: profiles || [],
+      vehicleOwnerIds: ownerIds,
+      now,
+      superadminPhone: process.env.SUPERADMIN_PHONE || null
+    });
+    let sent = 0;
+    for (const owner of eligible) {
+      const delivered = await sendWhatsAppFn(owner.phone_number, stalledRegistrationText({ ownerName: owner.full_name }))
+        .then((value) => value !== false)
+        .catch(() => false);
+      if (!delivered) {
+        counters.failed = (counters.failed || 0) + 1;
+        // logSystemError never throws (degrades internally, rule 50).
+        await logSystemError(
+          supabase,
+          new Error(`Stalled-registration nudge was refused for ${owner.phone_number} — the sweep will not retry it nightly.`),
+          '/services/trialEngine.stalledRegistration'
+        );
+      }
+      await supabase.from('profiles').update({
+        reengage_nudged_at: new Date(now).toISOString(),
+        updated_at: new Date(now).toISOString()
+      }).eq('id', owner.id);
+      sent += 1;
+      counters.stalled_nudged = (counters.stalled_nudged || 0) + 1;
+      if (sent >= STALLED_REGISTRATION_MAX_PER_SWEEP) break;
+    }
+  } catch (err) {
+    console.warn('[TrialEngine] Stalled-registration sweep skipped:', err.message);
+  }
+}
+
 export const CHECKOUT_ABANDONED_AFTER_MIN = clampNumber(process.env.CHECKOUT_ABANDONED_AFTER_MIN, 5, 24 * 60, 30);
 export const CHECKOUT_REMINDER_MAX = clampNumber(process.env.CHECKOUT_REMINDER_MAX, 1, 5, 3);
 export const RENEWAL_NUDGE_MAX = clampNumber(process.env.RENEWAL_NUDGE_MAX, 1, 5, 3);
@@ -1930,6 +2058,9 @@ export async function runTrialLifecycleSweep({ supabase, sendWhatsAppFn = null, 
   // v1.16.3 — revenue recovery + re-engagement ride the SAME worker.
   await processPastDueDunning({ supabase, sendWhatsAppFn, now, stats });
   await processSilentReengagement({ supabase, sendWhatsAppFn, now, stats });
+  // v1.98.6 (F1) — the vehicle-less first-contact account gets ONE warm rescue
+  // nudge; dedupe rides reengage_nudged_at and a refused send is stamped once.
+  await processStalledRegistrationNudges({ supabase, sendWhatsAppFn, now, stats });
 
   return stats;
 }
@@ -2141,6 +2272,13 @@ export default {
   scheduleAccountTrialExtensionCoupon,
   processPastDueDunning,
   processSilentReengagement,
+  processStalledRegistrationNudges,
+  selectStalledRegistrations,
+  stalledRegistrationText,
+  stalledRegistrationNudgeEnabled,
+  STALLED_REGISTRATION_MIN_HOURS,
+  STALLED_REGISTRATION_MAX_DAYS,
+  STALLED_REGISTRATION_MAX_PER_SWEEP,
   reengageTemplateEnabled,
   REENGAGE_QUIET_DAYS,
   extendAccountTrial,

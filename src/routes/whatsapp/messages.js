@@ -19,7 +19,7 @@ import { sakaIntroText, isFirstContact, isIntroCopy, wantsIntroduction, asksForP
 import { sanitizeSakaReply } from '../../services/productQa.js';
 import { isLostChatMessage } from '../../services/contactNudge.js';
 import { buildUserFactsLines } from '../../services/userContextSnapshot.js';
-import { resolveSlowAckMs, pickSlowAckLine, shouldSendSlowAck } from '../../services/turnAck.js';
+import { resolveSlowAckMs, pickSlowAckLine, shouldSendSlowAck, resetAckFloor } from '../../services/turnAck.js';
 import {
   buildFeatureNotice,
   shouldShowFeatureNotice,
@@ -573,16 +573,19 @@ export async function processIncomingWhatsAppMessage({ messageObj, fastify, supa
         // Subscription entitlements — resolved once per turn from the frozen
         // registry (cached 60s). Drives the AI tier clamp, registration gate,
         // report quota and every upgrade prompt.
+        // v1.98.6 — L2: three independent reads share ONE round-trip window. The
+        // pooler stalls observed live 2026-11-30 punish every serial hop, so the
+        // entitlements lookup now runs alongside the vehicles + history reads
+        // instead of before them (setup was the second-largest latency phase).
         let entitlements = null;
-        try {
-          entitlements = await getEntitlements({
-            supabase: supabaseClient,
-            ownerId: profileData?.id,
-            profile: profileData
-          });
-        } catch (entErr) {
+        const entitlementsPromise = getEntitlements({
+          supabase: supabaseClient,
+          ownerId: profileData?.id,
+          profile: profileData
+        }).catch((entErr) => {
           console.warn('[WhatsApp] entitlements lookup failed:', entErr.message);
-        }
+          return null;
+        });
         // v1.58.24 - carry the plan's AI cap on the per-request profile object so
         // every composed front message (conversationEngine) routes by plan:
         // paid/trial = Sonnet, free = Haiku.
@@ -595,7 +598,9 @@ export async function processIncomingWhatsAppMessage({ messageObj, fastify, supa
           // that a conversation really exists. A warm Cloud Run instance can
           // outlive a database wipe, and its in-memory flags must never make a
           // brand-new account look like a returning one.
-          const [vehiclesRes, historyRes] = await Promise.all([
+          // v1.98.6 — the entitlements read joins this same Promise.all.
+          const [entitlementsRes, vehiclesRes, historyRes] = await Promise.all([
+            entitlementsPromise,
             supabaseClient
               .from('vehicles')
               .select('*')
@@ -603,6 +608,7 @@ export async function processIncomingWhatsAppMessage({ messageObj, fastify, supa
               .or(`owner_id.eq.${profileData.id},assigned_driver_id.eq.${profileData.id}`),
             getRecentChatHistory(supabaseClient, senderPhone, CHAT_HISTORY_MAX_MESSAGES)
           ]);
+          entitlements = entitlementsRes;
           existingVehicles = vehiclesRes?.data || [];
           // v1.24.3 — this turn's own user row can land before the history read on
           // a slow database; filter it out so a first-time user is never mistaken
@@ -611,6 +617,8 @@ export async function processIncomingWhatsAppMessage({ messageObj, fastify, supa
             const at = row?.created_at ? Date.parse(row.created_at) : NaN;
             return !Number.isFinite(at) || at < turnStartedAt - 1500;
           });
+        } else {
+          entitlements = await entitlementsPromise;
         }
 
         // v1.61.14 — per-user context cache. Saka must never rely on chat
@@ -2131,6 +2139,10 @@ export async function processIncomingWhatsAppMessage({ messageObj, fastify, supa
           slowAckTimer = null;
         }
         await sendWhatsAppReply(senderPhone, finalReply);
+        // v1.98.6 — a delivered reply releases the 60-second ack floor so the
+        // NEXT slow turn can acknowledge again (live: 0% ack rate across active
+        // conversations because the floor never expired between turns).
+        resetAckFloor(session);
         replyDispatched = true;
         void recordTurnLatency({
           supabaseClient,
@@ -2174,6 +2186,7 @@ export async function processIncomingWhatsAppMessage({ messageObj, fastify, supa
         if (!replyDispatched && messageObj?.from) {
           try {
             await sendWhatsAppReply(messageObj.from, '🙂 Something hiccupped on my side just now — your message is safe. Please send it once more, or type *Help*.');
+            resetAckFloor(session);
           } catch { /* best-effort */ }
         }
         return { status: 'error', error: err?.message };

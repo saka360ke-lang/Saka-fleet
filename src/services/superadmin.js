@@ -2261,6 +2261,27 @@ export async function handleAdminRemediationDecision(supabase, proposalCode, dec
   return { reply: `⚠️ Unknown remediation decision: ${decision}` };
 }
 
+/**
+ * v1.98.6 — deterministic ops line for the 08:00 briefing (zero tokens). It
+ * carries the signals the retired daily pings used to repeat: eval spend
+ * (approximate list price, never a bill) and the active prompt-rule count.
+ * Absent inputs are omitted, never invented. Pure.
+ */
+export function formatBriefingOpsLine({ evalCalls = null, evalCostUsd = null, activeRules = null } = {}) {
+  const parts = [];
+  if (evalCalls !== null && evalCalls !== undefined && Number.isFinite(Number(evalCalls))) {
+    const calls = Number(evalCalls);
+    const cost = evalCostUsd !== null && evalCostUsd !== undefined && Number.isFinite(Number(evalCostUsd))
+      ? ` (~$${Number(evalCostUsd).toFixed(2)} approx)`
+      : '';
+    parts.push(`eval 24h: ${calls} calls${cost}`);
+  }
+  if (activeRules !== null && activeRules !== undefined && Number.isFinite(Number(activeRules))) {
+    parts.push(`active prompt rules: ${Number(activeRules)}`);
+  }
+  return parts.length ? `📉 *Ops:* ${parts.join(' · ')}` : '';
+}
+
 export async function sendMorningExecutiveBriefing(supabase) {
   const superadminPhone = process.env.SUPERADMIN_PHONE;
   if (!superadminPhone) return null;
@@ -2272,10 +2293,32 @@ export async function sendMorningExecutiveBriefing(supabase) {
     // Mondays carry the FULL digest, every other day the 4-line pulse.
     const pulse = await buildBriefingPulse(supabase).catch(() => null);
 
+    // v1.98.6 — the briefing absorbs the dropped daily pings: eval spend (24 h,
+    // approximate list price) and the active prompt-rule count. Zero tokens; a
+    // read failure omits the line rather than inventing numbers.
+    let opsLine = '';
+    try {
+      const usage = await getAiUsageSummary(supabase, 24);
+      let activeRules = null;
+      try {
+        const rulesRes = await supabase
+          .from('saka_dynamic_rules')
+          .select('id', { count: 'exact', head: true })
+          .eq('is_active', true);
+        activeRules = Number.isFinite(rulesRes?.count) ? rulesRes.count : null;
+      } catch { activeRules = null; }
+      opsLine = formatBriefingOpsLine({
+        evalCalls: usage?.ok === true ? (usage.byPurpose?.conversation_eval?.requests ?? 0) : null,
+        evalCostUsd: usage?.ok === true ? usage.byPurpose?.conversation_eval?.approxCostUsd : null,
+        activeRules
+      });
+    } catch { opsLine = ''; }
+
     const briefingMsg = `🌅 *Saka Fleet 8:00 AM Executive Morning Briefing*\n\n` +
       reportRes.reply.replace('📊 *Saka Fleet Executive Digest & System Report*\n\n', '') +
       `\n\n━━━━━━━━━━━━━━━━━━━━\n` +
       (pulse?.block ? `${pulse.block}\n\n━━━━━━━━━━━━━━━━━━━━\n` : '') +
+      (opsLine ? `${opsLine}\n\n━━━━━━━━━━━━━━━━━━━━\n` : '') +
       alertsRes.reply;
 
     const phoneNumberId = process.env.META_PHONE_NUMBER_ID;

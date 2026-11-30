@@ -15,7 +15,8 @@ import {
   getConvEvalConfig,
   selectCasesForTick,
   shouldSendEvalCallAlert,
-  runConvEvalBatch
+  runConvEvalBatch,
+  caseHash
 } from './src/services/convEval.js';
 import { healCooldownStatus, healFailedCase } from './src/services/convEvalHealer.js';
 import { buildEvalDigest, formatEvalDigestEmail } from './src/services/evalDigest.js';
@@ -190,6 +191,16 @@ const skipped = await healFailedCase({
 });
 check(skipped.ok === false && skipped.reason === 'heal_cooldown' && generated === 0, 'a cooling case never spends a generate call');
 check(coolMock.db.admin_audit_logs.some((row) => row.action === 'CONV_EVAL_HEAL_SKIPPED_COOLDOWN'), 'the skip is audited, never silent');
+// v1.98.6 — the skip row is written ONCE per case per cooldown window.
+const skippedAgain = await healFailedCase({
+  supabase: coolMock.client,
+  caseDef: { id: 'loop', expected: 'pass', turns: [{ role: 'user', text: 'hello' }], reply: 'A long enough failing reply.' },
+  judged: failedJudged,
+  generate: async () => { generated += 1; return '{}'; },
+  now
+});
+const skipRows = coolMock.db.admin_audit_logs.filter((row) => row.action === 'CONV_EVAL_HEAL_SKIPPED_COOLDOWN' && row.details?.case_id === 'loop');
+check(skippedAgain.reason === 'heal_cooldown' && skipRows.length === 1, 'the cooldown skip is audited once per case per window (v1.98.6)');
 
 const proceeded = await healFailedCase({
   supabase: coolMock.client,
@@ -203,6 +214,55 @@ check(generated === 1 && proceeded.reason === 'patch_rejected', 'an uncooled cas
 delete process.env.CONV_EVAL_HEAL_ENABLED;
 delete process.env.CONV_EVAL_MAX_REFUSALS_PER_CASE;
 delete process.env.CONV_EVAL_REFUSAL_COOLDOWN_HOURS;
+
+console.log('\n--- 8. idempotent re-judging: unchanged cases skip (v1.98.6) ---');
+const hashOf = (caseDef) => caseHash(caseDef);
+const greenCase = baseCase('green');
+const passedRun = { case_id: 'green', passed: true, status: 'passed', transcript_hash: hashOf(greenCase), created_at: minutesAgo(20) };
+const unchangedPass = selectCasesForTick({ cases: [greenCase], recentRuns: [passedRun], config, now });
+check(unchangedPass.cases.length === 0 && unchangedPass.skippedUnchanged.includes('green'), 'an unchanged passing case is not re-judged (hash match)');
+
+const changedCase = baseCase('green', { reply: 'A DIFFERENT reply body that changed since the last run.' });
+const changedJudge = selectCasesForTick({ cases: [changedCase], recentRuns: [passedRun], config, now });
+check(changedJudge.cases.length === 1, 'changed content is judged again (hash mismatch)');
+
+const healedCase = baseCase('healed');
+const healedRun = { case_id: 'healed', passed: false, status: 'healed', transcript_hash: hashOf(healedCase), created_at: minutesAgo(30) };
+const healedSel = selectCasesForTick({ cases: [healedCase], recentRuns: [healedRun], config, now });
+check(healedSel.cases.length === 0 && healedSel.skippedUnchanged.includes('healed'), 'a healed (fix shipped) unchanged case is not re-judged');
+
+const failCase = baseCase('stuck');
+const failRun = { case_id: 'stuck', passed: false, status: 'failed', transcript_hash: hashOf(failCase), created_at: minutesAgo(20) };
+const retrySel = selectCasesForTick({ cases: [failCase], recentRuns: [failRun], config, now, refusalCounts: { stuck: 1 } });
+check(retrySel.cases.length === 1, 'a failed unchanged case below the refusal budget is still judged (heal can retry)');
+const burnedSel = selectCasesForTick({
+  cases: [failCase],
+  recentRuns: [failRun],
+  config: { ...config, maxRefusalsPerCase: 3 },
+  now,
+  refusalCounts: { stuck: 3 }
+});
+check(burnedSel.cases.length === 0 && burnedSel.skippedUnchanged.includes('stuck'), 'a failed unchanged case at the refusal budget stops burning judge calls');
+
+const liveCase = baseCase('lv2', { source: 'live' });
+const liveRun = { case_id: 'lv2', passed: false, status: 'failed', transcript_hash: hashOf(liveCase), created_at: minutesAgo(10) };
+const liveSel = selectCasesForTick({ cases: [liveCase], recentRuns: [liveRun], config, now, refusalCounts: { lv2: 9 } });
+check(liveSel.cases.length === 1, 'live cases are never hash-skipped (real pain always gets judged)');
+
+const calCase = baseCase('cal2', { expected: 'fail' });
+const calRun = { case_id: 'cal2', passed: false, status: 'failed', transcript_hash: hashOf(calCase), created_at: minutesAgo(60) };
+const calRest = selectCasesForTick({ cases: [calCase], recentRuns: [calRun], config: { ...config, calibrationRestHours: 6 }, now });
+check(calRest.cases.length === 0 && calRest.skippedRest.includes('cal2'), 'an unchanged calibration case rests between 6h canaries');
+const calDue = selectCasesForTick({
+  cases: [calCase],
+  recentRuns: [calRun],
+  config: { ...config, calibrationRestHours: 6 },
+  now: new Date(now.getTime() + 7 * 60 * 60 * 1000)
+});
+check(calDue.cases.length === 1, 'the calibration canary fires once the rest window elapses');
+
+const killSwitch = selectCasesForTick({ cases: [greenCase], recentRuns: [passedRun], config: { ...config, skipUnchanged: false }, now });
+check(killSwitch.cases.length === 1, 'skipUnchanged:false restores the every-tick behaviour');
 
 console.log(`\n🎉 ALL EVAL SPEND TESTS PASSED (${passed} assertions).`);
 

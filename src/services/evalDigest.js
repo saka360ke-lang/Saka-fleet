@@ -25,6 +25,31 @@ export const EVAL_DIGEST_DEFAULT_HOURS = 6;
 // many minutes (Resend quota exhaustion is temporary, a lost digest is not).
 export const EVAL_DIGEST_RETRY_MINUTES = 15;
 
+const FALSY = new Set(['off', 'false', '0', 'no', 'disabled']);
+
+/**
+ * v1.98.6 — the EMAIL is the record; the WhatsApp ping is an interrupt.
+ * Default on: a clean window (nothing a human could act on) emails its record
+ * and stays silent on WhatsApp. `EVAL_DIGEST_PING_ACTIONABLE_ONLY=off` restores
+ * the pre-v1.98.6 ping-every-window behaviour.
+ */
+export function evalDigestPingActionableOnly(env = process.env) {
+  const raw = env?.EVAL_DIGEST_PING_ACTIONABLE_ONLY;
+  return !FALSY.has(String(raw ?? 'on').toLowerCase());
+}
+
+/**
+ * A digest is actionable when it names something a human could act on:
+ * drafted proposals, heal refusals (grouped per case), 3+ refusal code-fix
+ * candidates, or judge errors. Pure.
+ */
+export function isActionableEvalDigest(digest = {}) {
+  return (Array.isArray(digest.proposals) && digest.proposals.length > 0)
+    || (Array.isArray(digest.refusals) && digest.refusals.length > 0)
+    || (Array.isArray(digest.deterministicCandidates) && digest.deterministicCandidates.length > 0)
+    || Number(digest.judgeErrorCount || 0) > 0;
+}
+
 function num(value) {
   return Number.isFinite(Number(value)) ? Number(value) : null;
 }
@@ -296,9 +321,16 @@ export async function sendEvalDigest({
     const phone = process.env.SUPERADMIN_PHONE;
     let pinged = false;
     let retryPinged = false;
+    let pingSkipped = null;
+    const actionable = isActionableEvalDigest(digest);
     // The ping announces a SENT email; a failed email never sends that ping.
+    // v1.98.6 — a clean window emails its record and never pings.
     if (emailSent && phone) {
-      try { pinged = await whatsapp(phone, formatEvalDigestPing(digest), 'eval_digest_ping'); } catch { pinged = false; }
+      if (evalDigestPingActionableOnly() && !actionable) {
+        pingSkipped = 'not_actionable';
+      } else {
+        try { pinged = await whatsapp(phone, formatEvalDigestPing(digest), 'eval_digest_ping'); } catch { pinged = false; }
+      }
     } else if (!emailSent && phone) {
       // v1.73.3 (12C) — a delayed digest must never be silent: one free-form
       // line says it is retrying; the 15-minute floor still protects the window.
@@ -318,7 +350,7 @@ export async function sendEvalDigest({
       await supabase.from('admin_audit_logs').insert([{
         admin_phone: process.env.SUPERADMIN_PHONE || 'system',
         action: 'CONV_EVAL_DIGEST_SENT',
-        details: { hours: windowHours, total: digest.total, healed: digest.healedCount, failed: digest.failed, email: emailSent, whatsapp: pinged },
+        details: { hours: windowHours, total: digest.total, healed: digest.healedCount, failed: digest.failed, email: emailSent, whatsapp: pinged, actionable, ping_skipped: pingSkipped },
         created_at: now.toISOString()
       }]);
     } catch { /* audit is best-effort */ }
@@ -329,6 +361,8 @@ export async function sendEvalDigest({
       digest,
       emailed: emailSent,
       pinged,
+      pingSkipped,
+      actionable,
       retryPinged,
       retryMinutes: EVAL_DIGEST_RETRY_MINUTES
     };
@@ -338,5 +372,5 @@ export async function sendEvalDigest({
   }
 }
 
-export default { EVAL_DIGEST_CONFIG_KEY, EVAL_DIGEST_ATTEMPT_KEY, EVAL_DIGEST_RETRY_MINUTES, EVAL_DIGEST_DEFAULT_HOURS, buildEvalDigest, formatEvalDigestEmail, formatEvalDigestPing, formatEvalRetryPing, sendEvalDigest };
+export default { EVAL_DIGEST_CONFIG_KEY, EVAL_DIGEST_ATTEMPT_KEY, EVAL_DIGEST_RETRY_MINUTES, EVAL_DIGEST_DEFAULT_HOURS, evalDigestPingActionableOnly, isActionableEvalDigest, buildEvalDigest, formatEvalDigestEmail, formatEvalDigestPing, formatEvalRetryPing, sendEvalDigest };
 

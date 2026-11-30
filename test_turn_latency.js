@@ -19,6 +19,7 @@ const {
   handleTurnLatencyCommand,
   parseSuperadminCommand
 } = await import('./src/services/superadmin.js');
+const { isPoolStallError, isPoolStallRetryEnabled } = await import('./src/services/supabaseClient.js');
 
 /**
  * v1.24.1 - Reply-speed telemetry tests.
@@ -140,6 +141,12 @@ async function runTests() {
   check((await parseSuperadminCommand('list commands')).intent === 'ADMIN_HELP', '"list commands" parses deterministically');
   const helpReply = formatAdminHelpReply();
   check(helpReply.includes('Saka admin commands') && helpReply.includes('admin latency'), 'the help reply lists the command families');
+
+  console.log('\n--- Test 7a: pooler-stall fast path (v1.98.6) ---');
+  check(isPoolStallError('Timed out acquiring connection from connection pool.') === true, 'the Supavisor refusal is recognised');
+  check(isPoolStallError('{"message":"Timed out acquiring connection from connection pool."}') === true, 'the JSON error body is recognised');
+  check(isPoolStallError('duplicate key value violates unique constraint') === false, 'business errors never retry');
+  check(isPoolStallRetryEnabled({}) === true && isPoolStallRetryEnabled({ SUPABASE_POOL_STALL_RETRY: 'off' }) === false, 'the retry kill switch is honoured');
 
   console.log('\n--- Test 7: DB round-trip (optional, self-cleaning) ---');
   const supabase = createTestSupabaseClient();

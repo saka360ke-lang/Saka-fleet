@@ -1,4 +1,4 @@
-import { SLOW_ACK_LINES, SLOW_ACK_DEFAULT_MS, SLOW_ACK_MIN_GAP_MS, resolveSlowAckMs, pickSlowAckLine, shouldSendSlowAck } from './src/services/turnAck.js';
+import { SLOW_ACK_LINES, SLOW_ACK_DEFAULT_MS, SLOW_ACK_MIN_GAP_MS, resolveSlowAckMs, pickSlowAckLine, shouldSendSlowAck, resetAckFloor } from './src/services/turnAck.js';
 
 /**
  * Saka Fleet — slow-turn ack tests (v1.25.1). Stateless: copy + gating only.
@@ -40,5 +40,12 @@ check(shouldSendSlowAck({ turnFinalized: true, now, lastAckAt: 0 }) === false, '
 check(shouldSendSlowAck({ turnFinalized: false, now, lastAckAt: now - 10_000 }) === false, 'two acks within 60s are suppressed');
 check(shouldSendSlowAck({ turnFinalized: false, now, lastAckAt: now - SLOW_ACK_MIN_GAP_MS - 1 }) === true, 'the floor expires after 60s');
 check(shouldSendSlowAck({ turnFinalized: false, now, lastAckAt: 0, replyStarted: true }) === false, 'a turn that already replied never sends a slow ack');
+
+console.log('\n--- Test 4: a delivered reply releases the floor (v1.98.6) ---');
+const ackSession = { lastSlowAckAt: now - 5000 };
+check(shouldSendSlowAck({ turnFinalized: false, now, lastAckAt: ackSession.lastSlowAckAt }) === false, 'within 60s the next ack is suppressed (baseline)');
+resetAckFloor(ackSession);
+check(ackSession.lastSlowAckAt === 0 && shouldSendSlowAck({ turnFinalized: false, now, lastAckAt: ackSession.lastSlowAckAt }) === true, 'a delivered reply lets the next slow turn acknowledge');
+check(resetAckFloor(null) === null, 'a null session degrades safely');
 
 console.log(`\n🎉 ${passed} slow-ack assertions passed.`);

@@ -20,6 +20,7 @@ import {
   sendRemediationDigest,
   getDigestFrequency,
   maybeSendUrgentRemediationAlert,
+  shouldSkipQuietDigest,
   REMEDIATION_URGENT_PENDING_THRESHOLD,
   verifyProposalGate,
   markProposalExecuting,
@@ -27,6 +28,7 @@ import {
 } from './src/workers/remediation.js';
 import { handleAdminRemediationDecision } from './src/services/superadmin.js';
 import { dispatchRepositoryEvent, isRemediationAutonomyEnabled } from './src/services/githubDispatch.js';
+import { createMockSupabase } from './scripts/mockSupabase.js';
 
 /**
  * Saka Fleet — Autonomous Remediation Pipeline tests (v1.11.2).
@@ -291,6 +293,30 @@ async function run() {
   check(['skipped', 'success'].includes(urgent.status), 'Urgent escalation evaluates cleanly');
   check(typeof REMEDIATION_URGENT_PENDING_THRESHOLD === 'number' && REMEDIATION_URGENT_PENDING_THRESHOLD >= 1, 'urgent threshold gates the PENDING proposal backlog (v1.58.13)');
   check(typeof urgent.pending === 'number', 'urgent alert reports a pending count, never raw error volume (v1.58.13)');
+  console.log('\n--- Test 11b: the quiet-digest gate (v1.98.6) ---');
+  check(shouldSkipQuietDigest({ proposals: 0, unresolvedErrors: 0, lastSentIso: 'x', eventsSince: 0 }) === true, 'no proposals + no events since the last digest = skip');
+  check(shouldSkipQuietDigest({ proposals: 1, lastSentIso: 'x', eventsSince: 0 }) === false, 'a pending proposal always sends');
+  check(shouldSkipQuietDigest({ proposals: 0, unresolvedErrors: 2, lastSentIso: 'x', eventsSince: 0 }) === false, 'unresolved errors always send');
+  check(shouldSkipQuietDigest({ proposals: 0, lastSentIso: 'x', eventsSince: 3 }) === false, 'new events since the last digest send');
+  check(shouldSkipQuietDigest({ proposals: 0, lastSentIso: null, eventsSince: 0 }) === false, 'no prior digest = baseline send');
+  check(shouldSkipQuietDigest({ force: true, proposals: 0, lastSentIso: 'x', eventsSince: 0 }) === false, 'force always dispatches');
+  check(shouldSkipQuietDigest({ dryRun: true, proposals: 0, lastSentIso: 'x', eventsSince: 0 }) === false, 'dryRun stays side-effect free');
+  const quietMock = createMockSupabase({
+    remediation_proposals: [],
+    sentinel_audit_runs: [],
+    error_logs: [],
+    chat_friction_logs: [],
+    saka_dynamic_rules: [],
+    system_config: [{ key: 'remediation.digest_last_sent', value: '2000-01-02T00:00:00.000Z' }]
+  });
+  const quietNow = new Date('2000-01-03T05:00:00.000Z'); // 08:00 EAT slot
+  const quietDigest = await sendRemediationDigest(quietMock.client, { now: quietNow });
+  check(quietDigest.status === 'skipped' && quietDigest.reason === 'quiet_no_proposals', 'a scheduled digest with nothing to say sends NOTHING (v1.98.6)');
+  check(quietDigest.proposals === 0 && quietDigest.events_since_last === 0, 'the quiet skip reports why, honestly');
+  check(!quietMock.db.admin_audit_logs || !quietMock.db.admin_audit_logs.some((row) => row.action === 'REMEDIATION_DIGEST_SENT'), 'a quiet skip writes no digest-sent audit row');
+  const forcedQuiet = await sendRemediationDigest(quietMock.client, { now: quietNow, force: true, dryRun: true });
+  check(forcedQuiet.status === 'success', 'an explicit force still dispatches (operator intent wins)');
+
   const storedAutonomy = process.env.REMEDIATION_AUTONOMY;
   process.env.REMEDIATION_AUTONOMY = 'off';
   try {

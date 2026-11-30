@@ -1,6 +1,13 @@
 {
-  "latest": "1.98.5",
+  "latest": "1.98.6",
   "entries": [
+    {
+      "version": "1.98.6",
+      "date": "2026-11-30",
+      "title": "Quieter supervision and faster replies",
+      "preview": "Less repeated background work, quieter routine admin summaries, and slow replies that acknowledge you sooner.",
+      "summary": "An operations release that makes Saka feel faster and much quieter behind the scenes. The hourly quality loop used to re-check the same fixed test conversations every fifteen minutes - work you never saw, but it used a large share of the AI budget and could slow real replies. It now remembers each conversation's content and only re-checks when something has actually changed, running the honesty checks every six hours instead. Routine admin summaries that had nothing new to report no longer arrive at all, while anything that needs a human - approvals, repeated failures, judge errors - still reaches the founder immediately, and the morning briefing now carries the AI spend and active-rules line. A slow reply now says one gentle still-with-you line - previously that was suppressed in active conversations - and a hiccup in the database connection retries once instantly instead of leaving you waiting. Finally, an account that signed up but never added a vehicle now gets one warm nudge with an easy way to add it, instead of silence. Nothing about your records, reports, reminders or billing changes."
+    },
     {
       "version": "1.98.5",
       "date": "2026-11-24",

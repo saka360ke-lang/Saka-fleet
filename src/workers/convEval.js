@@ -107,12 +107,16 @@ export async function runConvEvalTick(supabase, { force = false, persist = true 
   const recentHashes = new Set();
   let recentRunRows = [];
   try {
-    const cutoff = new Date(Date.now() - cfg.dedupeHours * 60 * 60 * 1000).toISOString();
+    // v1.98.6 — a 24-hour lookback (wider than the 1-hour hash dedupe window)
+    // carries the LAST run per case into the idempotency selector: its content
+    // hash + verdict prove an unchanged fixture needs no new judge call.
+    const cutoff = new Date(Date.now() - Math.max(cfg.dedupeHours, 24) * 60 * 60 * 1000).toISOString();
     const { data } = await supabase
       .from('conversation_eval_runs')
       .select('transcript_hash,case_id,passed,status,created_at')
       .gte('created_at', cutoff)
-      .limit(500);
+      .order('created_at', { ascending: false })
+      .limit(2000);
     recentRunRows = data || [];
     for (const row of recentRunRows) {
       if (row.transcript_hash) recentHashes.add(row.transcript_hash);
@@ -148,14 +152,46 @@ export async function runConvEvalTick(supabase, { force = false, persist = true 
   // v1.61.15 — spend selector: live + calibration always stay, proven-green
   // cases rest, recently failed cases jump the queue, and the tick is capped by
   // CONV_EVAL_MAX_JUDGE_CALLS_PER_TICK. Quality lanes are hard-coded first.
+  // v1.98.6 — refusal counts (same window + reason the healer's cooldown uses)
+  // tell the selector which unchanged failures have proven a prompt hint cannot
+  // fix them. One bounded read per tick (~100 rows/day live).
+  let refusalCounts = {};
+  if (cfg.maxRefusalsPerCase > 0 && isConvEvalHealEnabled()) {
+    try {
+      const since = new Date(Date.now() - cfg.refusalCooldownHours * 60 * 60 * 1000).toISOString();
+      const { data } = await supabase
+        .from('admin_audit_logs')
+        .select('details,created_at')
+        .eq('action', 'CONV_EVAL_ERROR')
+        .gte('created_at', since)
+        .order('created_at', { ascending: false })
+        .limit(1000);
+      for (const row of data || []) {
+        if (String(row?.details?.reason || '') !== 'no_improvement') continue;
+        const caseId = String(row?.details?.case_id || '');
+        if (!caseId) continue;
+        refusalCounts[caseId] = (refusalCounts[caseId] || 0) + 1;
+      }
+    } catch {
+      refusalCounts = {};
+    }
+  }
   const selection = selectCasesForTick({
     cases: [...freshLive, ...corpus],
     recentRuns: recentRunRows,
-    config: cfg
+    config: cfg,
+    refusalCounts
   });
   const cases = selection.cases;
   if (!cases.length) {
-    return { ok: true, skipped: 'resting_cases', rest_skipped: selection.skippedRest.slice(0, 10), capped: selection.capped };
+    return {
+      ok: true,
+      skipped: 'resting_cases',
+      rest_skipped: selection.skippedRest.slice(0, 10),
+      unchanged_skipped: (selection.skippedUnchanged || []).slice(0, 10),
+      unchanged_skipped_count: (selection.skippedUnchanged || []).length,
+      capped: selection.capped
+    };
   }
 
   const summary = await runConvEvalBatch({
@@ -303,6 +339,8 @@ export async function runConvEvalTick(supabase, { force = false, persist = true 
     corpus_cases: corpus.length,
     rest_skipped: selection.skippedRest.slice(0, 10),
     rest_skipped_count: selection.skippedRest.length,
+    unchanged_skipped: (selection.skippedUnchanged || []).slice(0, 10),
+    unchanged_skipped_count: (selection.skippedUnchanged || []).length,
     capped: selection.capped,
     call_alert: callAlert,
     skipped_live: skippedLive.slice(0, 10),

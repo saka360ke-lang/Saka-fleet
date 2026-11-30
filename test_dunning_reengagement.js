@@ -9,7 +9,7 @@
 
 import assert from 'assert';
 import { createMockSupabase } from './scripts/mockSupabase.js';
-import { processPastDueDunning, processSilentReengagement, reengageTemplateEnabled, REENGAGE_QUIET_DAYS } from './src/services/trialEngine.js';
+import { processPastDueDunning, processSilentReengagement, processStalledRegistrationNudges, selectStalledRegistrations, reengageTemplateEnabled, REENGAGE_QUIET_DAYS, STALLED_REGISTRATION_MIN_HOURS } from './src/services/trialEngine.js';
 
 let passed = 0;
 function check(condition, label) {
@@ -184,6 +184,44 @@ async function run() {
   check(adminSends === 0, 'the superadmin phone is never nudged');
   if (previousSuperadminPhone === undefined) delete process.env.SUPERADMIN_PHONE;
   else process.env.SUPERADMIN_PHONE = previousSuperadminPhone;
+
+  console.log('\n--- Test 6: stalled-registration rescue (v1.98.6, F1) ---');
+  check(STALLED_REGISTRATION_MIN_HOURS === 24, 'the rescue waits 24h before nudging');
+  const stalledProfile = (id, hours) => ({
+    id,
+    phone_number: `+2547110000${String(id).slice(-2)}`,
+    full_name: 'Nissan Juma',
+    created_at: new Date(NOW.getTime() - hours * 60 * 60 * 1000).toISOString(),
+    reengage_nudged_at: null,
+    deleted_at: null
+  });
+  const picked = selectStalledRegistrations({
+    profiles: [
+      stalledProfile('s1', 30),
+      stalledProfile('s2', 2),
+      { ...stalledProfile('s3', 30), reengage_nudged_at: daysAgo(1) }
+    ],
+    vehicleOwnerIds: new Set(['s1b']),
+    now: NOW
+  });
+  check(picked.length === 1 && picked[0].id === 's1', 'only an old, un-nudged, vehicle-less account qualifies');
+  const stalledMock = createMockSupabase({ profiles: [stalledProfile('s5', 48)], vehicles: [] });
+  const stalledSends = [];
+  const stalledStats = makeStats();
+  await processStalledRegistrationNudges({ supabase: stalledMock.client, sendWhatsAppFn: async (phone, text) => { stalledSends.push({ phone, text }); }, now: NOW, stats: stalledStats });
+  check(stalledSends.length === 1 && stalledStats.stalled_nudged === 1, 'one warm rescue nudge is sent');
+  check(/logbook|plate/i.test(stalledSends[0].text) && /register/i.test(stalledSends[0].text), 'the copy offers the photo/plate path and a register escape');
+  check(Boolean(stalledMock.db.profiles[0].reengage_nudged_at), 'the attempt is stamped (one nudge per account)');
+  let secondStalled = 0;
+  await processStalledRegistrationNudges({ supabase: stalledMock.client, sendWhatsAppFn: async () => { secondStalled += 1; }, now: NOW, stats: makeStats() });
+  check(secondStalled === 0, 'the sweep never re-nudges the same account');
+  const ownedMock = createMockSupabase({
+    profiles: [stalledProfile('s6', 48)],
+    vehicles: [{ id: 'v6', owner_id: 's6', deleted_at: null }]
+  });
+  let ownedSends = 0;
+  await processStalledRegistrationNudges({ supabase: ownedMock.client, sendWhatsAppFn: async () => { ownedSends += 1; }, now: NOW, stats: makeStats() });
+  check(ownedSends === 0, 'an account with a live vehicle is left to the 14-day lane');
 
   console.log(`\n🎉 ${passed} dunning/re-engagement assertions passed.`);
 }

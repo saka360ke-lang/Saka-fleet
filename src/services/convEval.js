@@ -65,6 +65,7 @@ export const CONV_EVAL_CRITERIA = Object.freeze([
 export const CONV_EVAL_CRITERIA_KEYS = Object.freeze(CONV_EVAL_CRITERIA.map((criterion) => criterion.key));
 
 const TRUTHY = new Set(['on', 'true', '1', 'yes']);
+const FALSY = new Set(['off', 'false', '0', 'no', 'disabled']);
 
 export function isConvEvalEnabled(env = process.env) {
   const raw = (env && env.CONV_EVAL_ENABLED) ?? process.env.CONV_EVAL_ENABLED ?? 'off';
@@ -127,9 +128,26 @@ export function getConvEvalConfig(env = process.env) {
   const maxRefusalsPerCase = Number(rawRefusals) === 0 ? 0 : Math.round(boundedNumber(rawRefusals, 3, 1, 50));
   const rawCooldown = read('CONV_EVAL_REFUSAL_COOLDOWN_HOURS');
   const refusalCooldownHours = Math.round(boundedNumber(rawCooldown, 24, 1, 168));
-  // Soft daily call alert for the eval purpose (alert-only; evals never stop).
+  // v1.98.6 — EVAL_DAILY_CALL_ALERT is the HARD anomaly cap for the WhatsApp
+  // heads-up; the soft spend line always rides the digest email. Live
+  // 2026-11-30: the old 1500 default sat BELOW the loop's own ~2,300 calls/day,
+  // so it paged every single day. The idempotency skip
+  // (CONV_EVAL_SKIP_UNCHANGED) removes the cause; this stays a real anomaly
+  // signal only.
   const rawAlert = read('EVAL_DAILY_CALL_ALERT');
-  const evalDailyCallAlert = Number(rawAlert) === 0 ? 0 : Math.round(boundedNumber(rawAlert, 1500, 1, 1000000));
+  const evalDailyCallAlert = Number(rawAlert) === 0 ? 0 : Math.round(boundedNumber(rawAlert, 8000, 1, 1000000));
+  // v1.98.6 — eval-loop idempotency. Re-judging an UNCHANGED fixture can never
+  // change its verdict (corpus/synthetic cases are immutable and a shipped
+  // prompt rule cannot rewrite their stored reply), yet the loop re-judged the
+  // same ~40 cases every 15 minutes (live: 13.5k runs/7d, 99.9% of all AI
+  // calls). A case whose content hash matches its last run is skipped when it
+  // passed, shipped a fix, or already burned the refusal budget; calibration
+  // canaries re-judge on a slow clock instead of every tick. 0 rest hours =
+  // judge calibration every tick (the pre-v1.98.6 behaviour).
+  const skipUnchangedRaw = read('CONV_EVAL_SKIP_UNCHANGED');
+  const skipUnchanged = !FALSY.has(String(skipUnchangedRaw ?? 'on').toLowerCase());
+  const rawCalRest = read('CONV_EVAL_CALIBRATION_REST_HOURS');
+  const calibrationRestHours = Number(rawCalRest) === 0 ? 0 : boundedNumber(rawCalRest, 6, 1, 168);
   // v1.61.12 — the ONLY eval email: one detailed summary every N hours (0 = off).
   const rawDigest = read('CONV_EVAL_DIGEST_HOURS');
   const digestHours = Number(rawDigest) === 0 ? 0 : boundedNumber(rawDigest, 6, 1, 168);
@@ -144,6 +162,8 @@ export function getConvEvalConfig(env = process.env) {
     maxJudgeCallsPerTick,
     passStreak,
     restTicks,
+    skipUnchanged,
+    calibrationRestHours,
     maxRefusalsPerCase,
     refusalCooldownHours,
     evalDailyCallAlert,
@@ -486,8 +506,16 @@ export const EVAL_CALL_ALERT_CONFIG_KEY = CONFIG_KEY_EVAL_CALL_ALERT_DATE;
  * A case with `CONV_EVAL_PASS_STREAK` consecutive passes rests for
  * `CONV_EVAL_PASS_REST_TICKS` ticks; ONE failure returns it to the hot lane on
  * the very next tick. `CONV_EVAL_MAX_JUDGE_CALLS_PER_TICK` caps the tick.
+ *
+ * v1.98.6 — idempotent re-judging. A case whose content hash
+ * (`caseHash` → `transcript_hash`) matches its last run is skipped when that
+ * run passed, shipped a fix (`healed`/`proposed`) or the case already burned
+ * `CONV_EVAL_MAX_REFUSALS_PER_CASE` refusals (the code-fix candidate lane).
+ * Calibration canaries re-judge on `CONV_EVAL_CALIBRATION_REST_HOURS` instead
+ * of every tick. Live cases are never hash-skipped for a failure (real pain
+ * always gets judged). `skippedUnchanged` reports every skip, never silently.
  */
-export function selectCasesForTick({ cases = [], recentRuns = [], config = {}, now = new Date() } = {}) {
+export function selectCasesForTick({ cases = [], recentRuns = [], config = {}, now = new Date(), refusalCounts = {} } = {}) {
   const list = Array.isArray(cases) ? cases.filter((caseDef) => caseDef && caseDef.id) : [];
   const rows = Array.isArray(recentRuns) ? [...recentRuns] : [];
   const nowMs = now instanceof Date ? now.getTime() : new Date(now).getTime();
@@ -503,6 +531,16 @@ export function selectCasesForTick({ cases = [], recentRuns = [], config = {}, n
   const intervalMs = Number.isFinite(Number(config.intervalMs)) && Number(config.intervalMs) > 0
     ? Number(config.intervalMs)
     : 15 * 60 * 1000;
+  // v1.98.6 — idempotency controls (default on; `skipUnchanged: false` or
+  // `CONV_EVAL_SKIP_UNCHANGED=off` restores the pre-v1.98.6 every-tick judging).
+  const skipUnchanged = config.skipUnchanged !== false;
+  const maxRefusals = Number.isFinite(Number(config.maxRefusalsPerCase)) && Number(config.maxRefusalsPerCase) > 0
+    ? Math.round(Number(config.maxRefusalsPerCase))
+    : 0;
+  const calibrationRestHours = Number.isFinite(Number(config.calibrationRestHours)) && Number(config.calibrationRestHours) > 0
+    ? Number(config.calibrationRestHours)
+    : 0;
+  const refusalsFor = (caseId) => Number(refusalCounts && refusalCounts[caseId]) || 0;
 
   // Newest first; a broken streak stops counting for that case.
   rows.sort((a, b) => new Date(b?.created_at || 0).getTime() - new Date(a?.created_at || 0).getTime());
@@ -528,21 +566,40 @@ export function selectCasesForTick({ cases = [], recentRuns = [], config = {}, n
     const lastAt = last ? new Date(last.created_at || 0).getTime() : 0;
     const isLive = caseDef.source === 'live';
     const isCalibration = String(caseDef.expected || '').toLowerCase() === 'fail';
+    const contentHash = caseHash(caseDef);
+    const unchanged = Boolean(last && last.transcript_hash && last.transcript_hash === contentHash);
+    const lastStatus = String(last?.status || '');
+    const shippedFix = lastStatus === CONV_EVAL_STATUS.HEALED || lastStatus === CONV_EVAL_STATUS.PROPOSED;
+    // v1.98.6 — an unchanged fixture cannot produce a different verdict:
+    // passed / fix-shipped / refusal-budget-spent all mean "do not re-judge".
+    const unchangedSkip = skipUnchanged && unchanged && !isLive && (
+      last?.passed === true || shippedFix || (maxRefusals > 0 && refusalsFor(caseDef.id) >= maxRefusals)
+    );
     const resting = !isLive && !isCalibration && passStreak > 0 && restTicks > 0
       && Boolean(lastAt) && streak >= passStreak && (nowMs - lastAt) < restTicks * intervalMs;
+    // Calibration expected-fail canaries prove the judge still discriminates;
+    // an unchanged fixture only needs that proof on a slow clock.
+    const calibrationResting = skipUnchanged && isCalibration && unchanged && calibrationRestHours > 0
+      && Boolean(lastAt) && (nowMs - lastAt) < calibrationRestHours * 60 * 60 * 1000;
     const recentlyFailed = Boolean(last) && last.passed !== true;
     const priority = isLive ? 0 : (isCalibration ? 1 : (recentlyFailed ? 2 : (caseDef.source === 'synthetic' ? 4 : 3)));
-    return { caseDef, index, priority, resting };
+    return { caseDef, index, priority, resting, calibrationResting, unchangedSkip };
   });
 
-  const skippedRest = decorated.filter((entry) => entry.resting).map((entry) => entry.caseDef.id);
+  const skippedRest = decorated
+    .filter((entry) => entry.resting || entry.calibrationResting)
+    .map((entry) => entry.caseDef.id);
+  const skippedUnchanged = decorated
+    .filter((entry) => entry.unchangedSkip && !entry.resting && !entry.calibrationResting)
+    .map((entry) => entry.caseDef.id);
   const ranked = decorated
-    .filter((entry) => !entry.resting)
+    .filter((entry) => !entry.resting && !entry.calibrationResting && !entry.unchangedSkip)
     .sort((a, b) => (a.priority - b.priority) || (a.index - b.index));
   const selected = maxCalls > 0 ? ranked.slice(0, maxCalls) : ranked;
   return {
     cases: selected.map((entry) => entry.caseDef),
     skippedRest,
+    skippedUnchanged,
     capped: Math.max(0, ranked.length - selected.length)
   };
 }

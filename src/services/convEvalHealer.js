@@ -146,21 +146,28 @@ export async function healCooldownStatus({ supabase, caseId = null, now = new Da
   const cfg = getConvEvalConfig();
   const hours = cfg.refusalCooldownHours;
   if (!supabase || !caseId || !cfg.maxRefusalsPerCase || cfg.maxRefusalsPerCase <= 0) {
-    return { cooling: false, count: 0, hours };
+    return { cooling: false, count: 0, hours, skipLogged: false };
   }
   try {
     const since = new Date(now.getTime() - hours * 60 * 60 * 1000).toISOString();
+    // v1.98.6 — the same read also answers "does this cooling case already have
+    // a skip row in the window?", so the audit trail gets ONE skip row per case
+    // per cooldown instead of one every 15 minutes (live: 2,406 rows/7d).
     const { data } = await supabase
       .from('admin_audit_logs')
       .select('action,details,created_at')
-      .eq('action', 'CONV_EVAL_ERROR')
+      .in('action', ['CONV_EVAL_ERROR', 'CONV_EVAL_HEAL_SKIPPED_COOLDOWN'])
       .gte('created_at', since)
-      .limit(200);
-    const count = (data || []).filter((row) => String(row?.details?.case_id || '') === String(caseId)
+      .limit(300);
+    const rows = data || [];
+    const count = rows.filter((row) => row?.action === 'CONV_EVAL_ERROR'
+      && String(row?.details?.case_id || '') === String(caseId)
       && String(row?.details?.reason || '') === 'no_improvement').length;
-    return { cooling: count >= cfg.maxRefusalsPerCase, count, hours };
+    const skipLogged = rows.some((row) => row?.action === 'CONV_EVAL_HEAL_SKIPPED_COOLDOWN'
+      && String(row?.details?.case_id || '') === String(caseId));
+    return { cooling: count >= cfg.maxRefusalsPerCase, count, hours, skipLogged };
   } catch (err) {
-    return { cooling: false, count: 0, hours, error: err?.message || 'lookup_failed' };
+    return { cooling: false, count: 0, hours, skipLogged: false, error: err?.message || 'lookup_failed' };
   }
 }
 
@@ -311,11 +318,15 @@ export async function healFailedCase({
   // digest still flags it as a code-fix candidate (the developer signal).
   const cooldown = await healCooldownStatus({ supabase, caseId: caseDef.id, now });
   if (cooldown.cooling) {
-    await writeAudit(supabase, 'CONV_EVAL_HEAL_SKIPPED_COOLDOWN', {
-      case_id: caseDef.id,
-      refusals: cooldown.count,
-      cooldown_hours: cooldown.hours
-    });
+    // v1.98.6 — ONE skip row per case per cooldown window (the skip stays
+    // auditable; the trail no longer grows by a row every tick).
+    if (!cooldown.skipLogged) {
+      await writeAudit(supabase, 'CONV_EVAL_HEAL_SKIPPED_COOLDOWN', {
+        case_id: caseDef.id,
+        refusals: cooldown.count,
+        cooldown_hours: cooldown.hours
+      });
+    }
     return { ok: false, reason: 'heal_cooldown', refusals: cooldown.count };
   }
 

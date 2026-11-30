@@ -43,11 +43,24 @@ export function shouldSendSlowAck({ turnFinalized = false, now = Date.now(), las
   return now - Number(lastAckAt) >= minGapMs;
 }
 
+/**
+ * v1.98.6 — a DELIVERED reply releases the anti-spam floor. Live 2026-11-30: the
+ * floor persisted across turns, so in any active conversation (turns < 60 s
+ * apart) the slow ack could never fire — the measured ack rate on slow turns was
+ * 0%. Outage protection is unchanged: a turn that never delivers never resets
+ * the floor, so a broken send path still cannot spam "Still with you…".
+ */
+export function resetAckFloor(session) {
+  if (session && typeof session === 'object') session.lastSlowAckAt = 0;
+  return session;
+}
+
 export default {
   SLOW_ACK_LINES,
   SLOW_ACK_DEFAULT_MS,
   SLOW_ACK_MIN_GAP_MS,
   resolveSlowAckMs,
   pickSlowAckLine,
-  shouldSendSlowAck
+  shouldSendSlowAck,
+  resetAckFloor
 };

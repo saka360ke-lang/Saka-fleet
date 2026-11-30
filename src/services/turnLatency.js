@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
+import { createResilientClient } from './supabaseClient.js';
 import { runSql, hasSqlAccess } from '../db/sqlRunner.js';
 
 /**
@@ -46,6 +47,11 @@ NOTIFY pgrst, 'reload schema';
 
 function getSupabase(providedSupabase) {
   if (providedSupabase) return providedSupabase;
+  // v1.98.6 — latency writes ride the resilient client, so a transient pool-slot
+  // refusal retries once instead of silently dropping the telemetry row (live
+  // 2026-11-30: the live round-trip test failed on exactly that error).
+  const resilient = createResilientClient();
+  if (resilient) return resilient;
   const url = process.env.SUPABASE_URL;
   const key = process.env.SUPABASE_SERVICE_KEY;
   if (!url || !key) throw new Error('Supabase credentials missing in environment');
