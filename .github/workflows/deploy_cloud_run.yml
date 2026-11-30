@@ -20,6 +20,11 @@ on:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    # v1.98.8 - "latest wins": a newer push cancels an in-flight older deploy so
+    # two runs can never interleave `gcloud run deploy` and mint twin revisions.
+    concurrency:
+      group: deploy-cloud-run
+      cancel-in-progress: true
     steps:
       - name: Check deploy secrets
         id: guard
@@ -60,3 +65,21 @@ jobs:
             --no-cpu-throttling \
             --quiet
           echo "Deployed $(git rev-parse --short HEAD) to saka-fleet (${{ secrets.GCP_REGION }})"
+
+      # v1.98.8 - bounded revision history. Live 2026-11-30: 451 Ready revisions
+      # had accumulated (minScale=1 keeps one warm instance per revision), each
+      # running its own background loops; v1.98.7's revision guard silences the
+      # strays, and this step stops them existing at all. The newest revision is
+      # the serving one, so `tail -n +3` (keep 2) can never delete production.
+      # Guarded by the same secret check (no auth on the skip path) and by
+      # `success()` (a failed deploy keeps the previous revision for rollback).
+      - name: Prune old revisions (keep 2)
+        if: steps.guard.outputs.skip == 'false' && success()
+        run: |
+          gcloud run revisions list \
+            --service saka-fleet \
+            --region "${{ secrets.GCP_REGION }}" \
+            --format="value(name)" \
+            --sort-by=~creationTimestamp \
+            | tail -n +3 \
+            | xargs -r -I {} gcloud run revisions delete {} --region "${{ secrets.GCP_REGION }}" --quiet

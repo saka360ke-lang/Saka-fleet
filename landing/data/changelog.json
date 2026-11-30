@@ -1,6 +1,13 @@
 {
-  "latest": "1.98.7",
+  "latest": "1.98.8",
   "entries": [
+    {
+      "version": "1.98.8",
+      "date": "2026-11-30",
+      "title": "Tidier deploys, one live version",
+      "preview": "Each release now cleans up after itself, so only the live version of the app ever runs.",
+      "summary": "A housekeeping release for the machinery behind Saka. Every deploy used to leave an extra copy of the previous version running, and those copies slowly piled up until hundreds were doing the same background work. Each release now keeps only the live version and the one before it, and two deploys can never overlap any more. Nothing about your records, reports, reminders or billing changes."
+    },
     {
       "version": "1.98.7",
       "date": "2026-11-30",
