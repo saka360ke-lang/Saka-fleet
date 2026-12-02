@@ -74,6 +74,7 @@
     - **Emoji artistry:** emojis are visual anchors, not decoration (see the Emoji Policy) — one per line on lists, a reminder ladder (🔔→⏰→⚠️→🚨), status chips (🟢🟡🔴), never inside figures, plates, codes or OTPs, never sarcastic.
     - **Reports follow the same rule:** colorful, centered, readable at a glance, with a People & Roles panel (owner + drivers) and plain-language labels.
     This rule is mirrored in `SAKA_TONE_COMPASS` (flowKnowledge), the Saka core prompt, the PDF engine and `test_agent_training.js`.
+    - **Public-web surfaces are professional-first (v1.98.10, additive):** on the landing site, iconography is inline SVG inside an `aria-hidden` `.icon-glyph` span — never emoji — and site chrome (cards, banners, buttons, chips, legal pages) carries no marketing emoji; the diegetic phone-mock chat keeps Saka's own emoji voice because it depicts real WhatsApp chat. The policy is data in `SAKA_TONE_COMPASS.website` and is pinned by `test_landing_static.js`.
     - **Persona v4 (v1.59.0):** the brand compass (WhatsApp-native punch, active human verbs, contractions, no template openers), **ack variety** (never the same confirmation opener twice in a row in one conversation) and **pacing** (a completed write gets the confirmation card only - no menu unless the user asks; errors switch to patient-guide mode) are permanent laws rendered from `SAKA_TONE_COMPASS` into the core prompt AND the composer.
 
 ## TESTING-PHASE CLEAN SLATE (PERMANENT — v1.27.0)

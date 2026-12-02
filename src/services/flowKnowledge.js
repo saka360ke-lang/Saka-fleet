@@ -630,6 +630,15 @@ export const SAKA_TONE_COMPASS = {
   nothingFound: {
     law: 'An empty search is a friendly nudge, never a dashboard zero.',
     lines: ['Nothing under that yet — log the next one and I\'ll keep it tidy.', 'Nothing matched that so far — want to log something now?', 'No entries there yet — say the word and I\'ll start the record.']
+  },
+  // v1.98.10 — the public website is professional-first. DATA-ONLY: this key is
+  // never rendered by buildToneCompassBlock() (which enumerates its rendered
+  // keys), so the WhatsApp prompt and SAKA_PROMPT_SCHEMA_VERSION are untouched.
+  website: {
+    marker: 'WEBSITE PROFESSIONAL-FIRST',
+    law: 'The public website is professional-first: iconography is inline SVG inside an aria-hidden .icon-glyph span — never emoji — and the copy stays plain, warm and human.',
+    icons: 'Every icon on the landing site is a hand-drawn inline SVG using currentColor; the diegetic phone mock keeps the product\'s own chat emoji voice (rule 31), site chrome never does.',
+    status: 'Status colour (uptime chips, the WhatsApp-first dot) is CSS/data-driven, never emoji; typographic glyphs and country-flag data stay allowed.'
   }
 };
 

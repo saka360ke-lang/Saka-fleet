@@ -1,6 +1,13 @@
 {
-  "latest": "1.98.9",
+  "latest": "1.98.10",
   "entries": [
+    {
+      "version": "1.98.10",
+      "date": "2026-12-02",
+      "title": "Cleaner icons, crisp legal pages",
+      "preview": "Every icon on the site is now a clean inline drawing, and the four legal pages read perfectly again.",
+      "summary": "A polish release for the website. The cheerful emoji that decorated buttons, cards and banners have been replaced with hand-drawn inline icons in Saka's style, so the site looks sharper and more professional while the WhatsApp chat inside the phone preview keeps its familiar emoji voice. The privacy, terms, data-deletion and status pages had a text-encoding glitch that garbled punctuation and accents; those pages now read cleanly in plain English, and every page carries the same tidy cookie icon. Nothing about your records, reports, reminders or billing changes."
+    },
     {
       "version": "1.98.9",
       "date": "2026-11-30",

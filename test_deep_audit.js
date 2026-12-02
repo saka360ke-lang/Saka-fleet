@@ -1,6 +1,7 @@
 import {
   isDeepAuditEnabled, parseDeepAuditSchedule,
   lintMojibake, lintNairobiTime, lintLedgerScoping, sanitizeFinding,
+  collectLandingFiles,
   mintFindingLog, mintFindingProposal, hasRunThisWindow, recordDeepAuditRun, runDeepAudit,
   DEEP_AUDIT_CATEGORY
 } from './src/services/deepAudit.js';
@@ -57,6 +58,16 @@ async function run() {
   const moj = lintMojibake([{ path: 'x.js', text: 'const s = "\u00f0\u0178\u0161\u00a8 broken";' }]);
   check(moj.length === 1 && moj[0].severity === 'high' && moj[0].files[0] === 'x.js', 'mojibake lint catches double-encoded emoji');
   check(lintMojibake([{ path: 'y.js', text: 'const s = "🚀 fine";' }]).length === 0, 'clean source: no mojibake finding');
+  // v1.98.10 — the widened signatures catch the landing classes the old two missed.
+  const arrowHit = lintMojibake([{ path: 'landing/x.html', text: 'back \u00e2\u2020\u0090 now' }]);
+  check(arrowHit.length === 1 && arrowHit[0].files[0] === 'landing/x.html', 'mojibake lint catches the double-encoded arrow (v1.98.10)');
+  const dotHit = lintMojibake([{ path: 'landing/y.html', text: 'a \u00c2\u00b7 b \u00c2\u00a9 c' }]);
+  check(dotHit.length === 1 && dotHit[0].severity === 'high', 'mojibake lint catches Â· middot and Â© (v1.98.10)');
+  check(lintMojibake([{ path: 'landing/z.html', text: '<p>clean — text</p>' }]).length === 0, 'clean landing HTML: no mojibake finding');
+  const landingFiles = collectLandingFiles();
+  check(landingFiles.some((f) => f.path === 'landing/index.html') && landingFiles.some((f) => f.path === 'landing/assets/js/main.js'),
+    'collectLandingFiles returns the landing HTML pages and scripts (v1.98.10)');
+  check(landingFiles.every((f) => /\.(html|js)$/.test(f.path)), 'collectLandingFiles walks only .html and .js');
 
   const nai = lintNairobiTime([{ path: 'index.js', text: 'const h = now.getHours();' }]);
   check(nai.length === 1 && nai[0].severity === 'medium', 'nairobi lint catches now.getHours()');

@@ -374,7 +374,7 @@
     if (note) {
       // v1.94.0 (Phase 31) — the note speaks the same length as the banner.
       var spell = Number(body.award_days) >= 180 ? '6-month' : body.award_days + '-day';
-      note.textContent = '🎉 Launch offer — extended ' + spell + ' trial when you sign up and activate · zero payment';
+      note.textContent = 'Launch offer — extended ' + spell + ' trial when you sign up and activate · zero payment';
     }
     // v1.98.2 — the mid-page launch section mirrors the same live numbers and
     // appears only if the header banner is not showing (revealLaunchSection).
@@ -452,9 +452,9 @@
 
   function showDone(already) {
     if (already) {
-      $('doneTitle').textContent = '🎉 You are all set!';
+      $('doneTitle').textContent = 'You are all set!';
       $('doneSub').textContent = 'Your account is already verified — Saka is waiting for you on WhatsApp.';
-      $('doneAlert').textContent = '✅ Account confirmed — no new signup needed.';
+      $('doneAlert').textContent = 'Account confirmed — no new signup needed.';
     }
     showStep('stepDone');
   }

@@ -33,8 +33,9 @@ const MODIFY = 'NEEDS_MODIFICATION';
 const FORBIDDEN_PATH = /(^|\/)(\.env|\.clinerules|\.github|supabase)(\/|$)|paystack\.js|transfers\.js|githubDispatch\.js|remediation(\.js|_ci\.js)|run_vin_immutability|reset-db|provision_staging|vin_immutability/i;
 
 // Mojibake signatures as code points so THIS file never carries the literal
-// mangled bytes it hunts for.
-const MOJIBAKE_SIGNATURES = ['\u00f0\u0178', '\u00e2\u20ac'];
+// mangled bytes it hunts for. v1.98.10 — widened for the landing sweep: â€
+// (dash/quote/ellipsis family), ðŸ (emoji), â† (arrow), Â· (middot) and Â©.
+const MOJIBAKE_SIGNATURES = ['\u00f0\u0178', '\u00e2\u20ac', '\u00e2\u2020', '\u00c2\u00b7', '\u00c2\u00a9'];
 
 const WEEKDAY_ALIASES = {
   sun: 0, sunday: 0, mon: 1, monday: 1,
@@ -225,6 +226,28 @@ export function collectSourceFiles(rootDir = process.cwd()) {
   return out;
 }
 
+/**
+ * v1.98.10 — walk landing/ for its HTML pages and scripts. The landing site is
+ * customer-facing text, so mojibake there is as user-visible as a WhatsApp
+ * string; this collector feeds lintMojibake without changing what
+ * collectSourceFiles() means for the other checks.
+ */
+export function collectLandingFiles(rootDir = process.cwd()) {
+  const out = [];
+  const landingDir = path.join(rootDir, 'landing');
+  const walk = (dir) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) { walk(p); continue; }
+      if (!/\.(html|js)$/.test(e.name)) continue;
+      const rel = path.relative(rootDir, p).split(path.sep).join('/');
+      out.push({ path: rel, text: fs.readFileSync(p, 'utf8') });
+    }
+  };
+  if (fs.existsSync(landingDir)) walk(landingDir);
+  return out;
+}
+
 /** Strip any governance-protected path from a finding; drop empties. */
 export function sanitizeFinding(finding) {
   if (!finding || !finding.title || typeof finding.title !== 'string') return null;
@@ -339,8 +362,8 @@ export async function recordDeepAuditRun(supabase, { runKey, findings = [], summ
   }
 }
 
-/** Run all four deterministic checks over the source tree + DB. */
-export async function runDeepAuditChecks({ supabase = null, sources = collectSourceFiles() } = {}) {
+/** Run all four deterministic checks over the source tree + landing + DB. */
+export async function runDeepAuditChecks({ supabase = null, sources = [...collectSourceFiles(), ...collectLandingFiles()] } = {}) {
   const findings = [
     ...lintMojibake(sources),
     ...lintNairobiTime(sources),
@@ -399,6 +422,7 @@ export default {
   lintLedgerScoping,
   lintSilentFailures,
   collectSourceFiles,
+  collectLandingFiles,
   sanitizeFinding,
   mintFindingLog,
   mintFindingProposal,

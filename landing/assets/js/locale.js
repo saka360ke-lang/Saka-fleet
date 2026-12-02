@@ -42,6 +42,10 @@
     });
   }
 
+  /* v1.98.10 — iconography is inline SVG, never an emoji. A card icon is one
+     aria-hidden .icon-glyph span so the CSS contract owns size and colour. */
+  var ICON_SHIELD = '<span class="icon-glyph" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 4.6-3 8.6-7 10-4-1.4-7-5.4-7-10V6l7-3z"/><path d="M9 12l2 2 4-4"/></svg></span>';
+
   /* v1.98.2 — localized proof: the phone-mock conversation and the two
      "How it works" chips. Two unit templates (metric / imperial) cover the
      whole planet; money is formatted in the visitor's currency from the same
@@ -56,7 +60,7 @@
       economy: '14.2 km/L — Excellent 🟢',
       reminder: 'Remind oil change at 55,000 km',
       howSay: '“Logged 40L diesel at 50,350 km — full tank”',
-      howSaved: function (money) { return '⛽ 40 L · 50,350 km · ' + money + ' — oil-change reminder set'; }
+      howSaved: function (money) { return '40 L · 50,350 km · ' + money + ' — oil-change reminder set'; }
     },
     imperial: {
       fuelLine: 'Logged 10 gal at 30,000 mi — full tank, Shell 😊',
@@ -65,7 +69,7 @@
       economy: '23.5 mpg — Excellent 🟢',
       reminder: 'Remind oil change at 34,000 mi',
       howSay: '“Logged 10 gal at 30,000 mi — full tank”',
-      howSaved: function (money) { return '⛽ 10 gal · 30,000 mi · ' + money + ' — oil-change reminder set'; }
+      howSaved: function (money) { return '10 gal · 30,000 mi · ' + money + ' — oil-change reminder set'; }
     }
   };
 
@@ -139,7 +143,7 @@
     var html = '';
     items.forEach(function (row) {
       html += '<div class="card">'
-        + '<div class="icon">🛡️</div>'
+        + '<div class="icon">' + ICON_SHIELD + '</div>'
         + '<h3>' + escapeHtml(row.label) + '</h3>'
         + '<p>' + escapeHtml(row.note) + '</p>'
         + '</div>';

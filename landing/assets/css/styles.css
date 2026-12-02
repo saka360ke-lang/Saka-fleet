@@ -9,23 +9,23 @@
 
 @font-face {
   font-family: 'Sora'; font-style: normal; font-weight: 600; font-display: swap;
-  src: url('/assets/fonts/Sora-600.woff2?v=1.98.9') format('woff2');
+  src: url('/assets/fonts/Sora-600.woff2?v=1.98.10') format('woff2');
 }
 @font-face {
   font-family: 'Sora'; font-style: normal; font-weight: 700; font-display: swap;
-  src: url('/assets/fonts/Sora-700.woff2?v=1.98.9') format('woff2');
+  src: url('/assets/fonts/Sora-700.woff2?v=1.98.10') format('woff2');
 }
 @font-face {
   font-family: 'Manrope'; font-style: normal; font-weight: 400; font-display: swap;
-  src: url('/assets/fonts/Manrope-400.woff2?v=1.98.9') format('woff2');
+  src: url('/assets/fonts/Manrope-400.woff2?v=1.98.10') format('woff2');
 }
 @font-face {
   font-family: 'Manrope'; font-style: normal; font-weight: 500; font-display: swap;
-  src: url('/assets/fonts/Manrope-500.woff2?v=1.98.9') format('woff2');
+  src: url('/assets/fonts/Manrope-500.woff2?v=1.98.10') format('woff2');
 }
 @font-face {
   font-family: 'Manrope'; font-style: normal; font-weight: 700; font-display: swap;
-  src: url('/assets/fonts/Manrope-700.woff2?v=1.98.9') format('woff2');
+  src: url('/assets/fonts/Manrope-700.woff2?v=1.98.10') format('woff2');
 }
 
 :root {
@@ -94,6 +94,18 @@ a:hover { text-decoration: underline; text-underline-offset: 3px; }
 /* Lime focus ring everywhere (keyboard users see exactly where they are). */
 :focus-visible { outline: 2px solid var(--lime); outline-offset: 2px; }
 ::selection { background: var(--lime); color: var(--ink); }
+
+/* v1.98.10 — iconography contract: every decorative icon on the public site is
+   an inline SVG inside .icon-glyph (never an emoji). Icons inherit the ink of
+   their context; the lime accent applies to standalone icon slots only, never
+   inside a filled CTA. */
+.icon-glyph { display: inline-flex; align-items: center; justify-content: center; width: 1.15em; height: 1.15em; flex: none; vertical-align: -0.18em; }
+.icon-glyph svg { display: block; width: 100%; height: 100%; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.btn .icon-glyph { width: 1.05em; height: 1.05em; }
+.card .icon .icon-glyph, .pain-icon .icon-glyph, .benefit-list li > span .icon-glyph,
+.hero-badge .icon-glyph, .launch-banner .icon-glyph, .launch-kicker .icon-glyph,
+.example-chip .icon-glyph, .cookie-banner .icon-glyph, .modal h2 .icon-glyph { color: var(--lime); }
+.badge-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--lime); box-shadow: 0 0 8px rgba(184, 239, 92, .45); flex: none; }
 
 .section { padding: 84px 0; }
 .section-title { font-size: clamp(1.7rem, 4vw, 2.6rem); margin-bottom: 14px; text-align: center; }

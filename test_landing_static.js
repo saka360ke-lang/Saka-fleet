@@ -18,6 +18,7 @@ import { fileURLToPath } from 'node:url';
 import { COUNTRY_COMPLIANCE_CATALOG } from './src/services/complianceCatalog.js';
 import { REGIONS, EXTRA_REGIONS } from './src/services/globalization.js';
 import { getTierPriceUSD, getAddonPriceUSD } from './src/services/subscriptionTiers.js';
+import { SAKA_TONE_COMPASS, buildToneCompassBlock } from './src/services/flowKnowledge.js';
 
 const LANDING = path.join(path.dirname(fileURLToPath(import.meta.url)), 'landing');
 
@@ -660,7 +661,9 @@ console.log('\n--- Test 28: v1.98.2 mobile-first funnel (contracts preserved) --
   // straight back to this form — so the funnel has a single door.
   check(indexHtml.includes("Your vehicle's") && indexHtml.includes('co-pilot') && indexHtml.includes('On WhatsApp.</span>'), 'the hero carries the co-pilot headline');
   check(indexHtml.includes('No apps. No logbooks. Just chat to log fuel, track costs, and never miss a service.'), 'the hero carries the new subtext');
-  check(indexHtml.includes('data-open-onboard data-gtm="hero_cta">🚀 Start Free Trial'), 'the hero CTA is Start Free Trial and opens the onboarding modal');
+  const heroCtaMatch = indexHtml.match(/data-open-onboard data-gtm="hero_cta"[^>]*>[\s\S]{0,600}?<\/button>/);
+  check(Boolean(heroCtaMatch) && heroCtaMatch[0].includes('Start Free Trial') && heroCtaMatch[0].includes('icon-glyph') && !heroCtaMatch[0].includes('🚀'),
+    'the hero CTA is Start Free Trial with an inline SVG icon (emoji retired, v1.98.10)');
   const heroSlice = indexHtml.slice(indexHtml.indexOf('<section class="hero"'), indexHtml.indexOf('<!-- Stats -->'));
   check(heroSlice.length > 500 && !heroSlice.includes('wa.me'), 'the hero has no WhatsApp button (one funnel door: website signup)');
   check(!mainJs.includes('whatsapp_cta_click'), 'no whatsapp_cta_click event exists (the hero WhatsApp CTA is retired)');
@@ -722,6 +725,55 @@ console.log('\n--- Test 29: v1.98.3 head dataLayer init + llms.txt stays machine
   check(!indexHtml.includes('AI summary (llms.txt)'), 'the visible "AI summary (llms.txt)" footer link is gone');
   check(/<link rel="alternate" type="text\/plain" href="\/llms\.txt"/.test(indexHtml), 'the machine-facing <link rel="alternate"> for llms.txt remains');
   check(fs.existsSync(path.join(LANDING, 'llms.txt')), 'landing/llms.txt still ships for AI crawlers');
+}
+
+console.log('\n--- Test 30: v1.98.10 professional iconography + mojibake-free legal pages ---');
+{
+  // One retired-emoji list drives every negative sweep (the 14 marketing emojis).
+  const RETIRED = ['🎉', '🚀', '🧾', '📅', '⛽', '💬', '🔔', '📊', '🎁', '🛡️', '📜', '📩', '✅', '🍪'];
+  const MOJIBAKE_SIGS = ['\u00e2\u20ac', '\u00e2\u2020', '\u00c2\u00b7', '\u00c2\u00a9', '\u00f0\u0178'];
+  // The phone mock is DIEGETIC — a preview of real Saka chat, where emoji anchors
+  // are the product's voice — so it is cut out before the chrome sweep.
+  const phoneStart = indexHtml.indexOf('<div class="phone reveal"');
+  const phoneEnd = indexHtml.indexOf('</section>', phoneStart);
+  const chrome = phoneStart > -1 && phoneEnd > phoneStart
+    ? indexHtml.slice(0, phoneStart) + indexHtml.slice(phoneEnd)
+    : indexHtml;
+  const chromeHits = RETIRED.filter((e) => chrome.includes(e));
+  check(phoneStart > -1 && phoneEnd > phoneStart && chromeHits.length === 0,
+    `no retired marketing emoji decorates index.html chrome (diegetic chat mock excluded)${chromeHits.length ? ` (found: ${chromeHits.join(' ')})` : ''}`);
+  // Legal pages + 404: repaired and re-skinned — zero mojibake, zero retired emoji.
+  for (const page of ['privacy.html', 'terms.html', 'data-deletion.html', 'status.html', '404.html']) {
+    const html = fs.readFileSync(path.join(LANDING, page), 'utf8');
+    const bad = MOJIBAKE_SIGS.filter((sig) => html.includes(sig));
+    const emoji = RETIRED.filter((e) => html.includes(e));
+    check(bad.length === 0 && emoji.length === 0 && !html.includes('\uFFFD'),
+      `${page} is mojibake-free and emoji-free${bad.length || emoji.length ? ` (bad: ${bad.concat(emoji).join(' ')})` : ''}`);
+  }
+  // Positive contract: the inline-SVG icon system is declared and wired.
+  check(indexHtml.includes('class="icon-glyph"') && /<svg viewBox="0 0 24 24">/.test(indexHtml),
+    'index.html renders inline SVG icons inside .icon-glyph spans');
+  check(indexHtml.includes('class="badge-dot"') && stylesCss.includes('.badge-dot'),
+    'the WhatsApp-first status dot is CSS-driven (.badge-dot), never an emoji');
+  check(/\.icon-glyph svg\s*\{[^}]*fill:\s*none[^}]*stroke:\s*currentColor/.test(stylesCss),
+    'the .icon-glyph SVG contract is stroke-based and inherits currentColor');
+  check(/\.cookie-banner \.icon-glyph/.test(stylesCss),
+    'standalone icon slots take the lime accent (cookie banner included)');
+  // The diegetic principle: the chat mock keeps the product's emoji voice.
+  check(indexHtml.slice(phoneStart, phoneEnd).includes('😊'),
+    'the phone mock keeps the product\'s in-chat emoji voice (diegetic preview)');
+  // The JS surfaces: no retired emoji in main.js or locale.js (site chrome).
+  for (const [file, src] of [['main.js', mainJs], ['locale.js', localeJs]]) {
+    const hits = RETIRED.filter((e) => src.includes(e));
+    check(hits.length === 0, `${file} carries zero retired marketing emoji${hits.length ? ` (found: ${hits.join(' ')})` : ''}`);
+  }
+  check(localeJs.includes('ICON_SHIELD') && localeJs.includes('\'<div class="icon">\' + ICON_SHIELD + \'</div>\''),
+    'locale.js renders the compliance card icon through ICON_SHIELD');
+  // The website policy is data-only in the tone compass (never rendered into Saka's prompt).
+  check(Boolean(SAKA_TONE_COMPASS.website) && /professional-first/i.test(SAKA_TONE_COMPASS.website.law),
+    'SAKA_TONE_COMPASS.website declares the professional-first website policy (v1.98.10)');
+  check(!buildToneCompassBlock().includes(SAKA_TONE_COMPASS.website.marker),
+    'the website policy stays data-only: buildToneCompassBlock never renders it (prompt schema untouched)');
 }
 
 console.log(`\n🎉 ${passed} landing assertions passed (Phase 31 included).`);

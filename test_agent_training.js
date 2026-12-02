@@ -19,6 +19,7 @@ import {
   SAKA_INTENT_PLAYBOOK,
   SAKA_BOUNDARY_RULES,
   SAKA_TONE_COMPASS,
+  buildToneCompassBlock,
   buildFlowPlaybook,
   guidanceForFlow,
   getKnownFlowKeys,
@@ -339,6 +340,11 @@ check(/Narrative pre-fills are engine-determined facts/.test(await import('./src
   check(DEFAULT_SAKA_CORE_PROMPT.includes('change approach and PERFORM the action'), 'the folded Sentinel live learnings ride the core prompt');
   check(DEFAULT_SAKA_CORE_PROMPT.includes('carry free-text expense detail into the draft note/label'), 'the label-echo learning is trained');
   check(PROMPT_REFINEMENT_MARKER === 'SAKA-PROMPT-SCHEMA:2026.13.0', 'the prompt schema version is bumped for v5 (retires stale refinements)');
+  // v1.98.10 — the public-website policy is declared as data and stays OUT of the prompt.
+  check(Boolean(SAKA_TONE_COMPASS.website) && /professional-first/i.test(SAKA_TONE_COMPASS.website.law),
+    'the website policy is declared in the tone compass (v1.98.10)');
+  check(!buildToneCompassBlock().includes(SAKA_TONE_COMPASS.website.marker),
+    'the website policy is data-only: buildToneCompassBlock never renders it (prompt schema untouched)');
   // v1.97.8 — the vehicle-gone law rides the delivered prompt + the flow data.
   check(DEFAULT_SAKA_CORE_PROMPT.includes('VEHICLE-GONE LAW (v1.97.8)'), 'the core prompt teaches the vehicle-gone law');
   check(VEHICLE_GONE_COPY.notice.includes('nothing was written') && /add vehicle/.test(VEHICLE_GONE_COPY.nextStep),
