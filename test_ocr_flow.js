@@ -436,7 +436,8 @@ async function run() {
   process.env.OCR_ENABLED = '0';
   assert(isOcrEnabled() === false, 'OCR_ENABLED=0 pauses');
   delete process.env.OCR_ENABLED;
-  assert(isOcrEnabled() === true, 'Vision OCR defaults ON while testing');
+  // v1.98.11 — the GCP cost audit flips the default: unset now means OFF.
+  assert(isOcrEnabled() === false, 'Vision OCR defaults OFF since the v1.98.11 cost audit');
   assert(buildMediaAckText({ mimeType: 'application/pdf' }).includes('PDF'), 'PDF ack copy names the PDF');
   assert(buildMediaAckText({ mimeType: 'image/jpeg' }).includes('photo'), 'photo ack copy names the photo');
   delete process.env.OCR_ENABLED;

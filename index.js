@@ -277,14 +277,15 @@ async function processPendingOwnerNotifications() {
   }
 }
 
-setInterval(processPendingOwnerNotifications, 30000); // Check every 30s
+// v1.98.11 — cost audit: 30 s → 60 s (cheap indexed poll; halves idle DB churn).
+setInterval(processPendingOwnerNotifications, 60000);
 
 // Worker (v1.92.0, Phase 29): the seller's Final Earnings Report queue — one
 // 10-minute-delayed PDF email per completed passbook transfer. The archive
 // itself is synchronous inside completePassbookTransfer; only the email waits.
 setInterval(() => {
   runEarningsReportQueue({ supabase }).catch((err) => console.warn('[Worker] Earnings report queue failed:', err.message));
-}, 30000);
+}, 60000); // v1.98.11 — cost audit: 30 s → 60 s
 
 // Worker: background follow-up lane (v1.16.0). Slow jobs (fleet reports, deep
 // audits) finish here and arrive as a follow-up message while the user keeps
@@ -294,7 +295,7 @@ setInterval(() => {
     supabase,
     sendFn: (phone, text, kind, templateVars) => sendMetaWhatsAppMessage(phone, text, kind, templateVars)
   }).catch((err) => console.warn('[Worker] Follow-up sweep failed:', err.message));
-}, 30000);
+}, 60000); // v1.98.11 — cost audit: 30 s → 60 s
 
 // Worker: Account-trial lifecycle — activation reward, T+7 nudge, T-3 digest +
 // account extension-offer dispatch, T-24h, T-0 expiry -> Free with PAUSED
@@ -1047,13 +1048,15 @@ setInterval(async () => {
 }, Number(process.env.SENTINEL_STALL_INTERVAL_MS || 5 * 60 * 1000));
 
 // Sentinel Cloud Run Log Polling (Anomalies & Timeouts)
+// v1.98.11 — cost audit: the GCP Logging read defaults to every 10 minutes
+// (SENTINEL_ANOMALY_INTERVAL_MS, floor 60 s) instead of every 2 minutes.
 setInterval(async () => {
   try {
     await scanCloudRunAnomalies(supabase);
   } catch (err) {
     console.warn('[Sentinel Cloud Run Anomaly Loop Warning]:', err.message);
   }
-}, 2 * 60 * 1000); // Run anomaly evaluation every 2 minutes
+}, Math.max(60000, Number(process.env.SENTINEL_ANOMALY_INTERVAL_MS || 10 * 60 * 1000)));
 
 // ==========================================
 // SENTINEL HORIZON — WEEKLY FEATURE EVOLUTION (Sundays 20:00 EAT)

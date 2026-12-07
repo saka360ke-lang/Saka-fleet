@@ -1214,6 +1214,12 @@ ${reengagementContext ? `\n${reengagementContext}\n` : ''}
   const cleanHistory = normalizeHistory(conversationHistory);
   const intentTier = classifyIntentTier(messageText, conversationHistory);
 
+  // TODO(v1.98.12 — cost audit v1.98.11): this intent_classify request ships
+  // ~140 KB (~68k input tokens) per call — the core prompt + fleet context +
+  // history all ride ONE prompt. Not a bill driver today (~16 calls/week) but
+  // it becomes the top spender past ~500 calls/day. Plan: a dedicated capped
+  // classify prompt, separate from the prose prompt, with injected history
+  // clamped to the last few turns.
   const aiResult = await chatCompletion({
     system: systemInstruction,
     messages: [

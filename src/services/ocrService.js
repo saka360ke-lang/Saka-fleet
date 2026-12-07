@@ -43,12 +43,15 @@ export const SUPPORTED_IMAGE_TYPES = Object.freeze([
   'image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/heic', 'image/heif'
 ]);
 
-/** v1.28.8 — Vision OCR is ON by default (testing phase); OCR_ENABLED=off pauses it. */
+/**
+ * v1.98.11 — Vision photo OCR is OFF by default (GCP cost audit): an unset or
+ * unrecognised value pauses it; only `on|true|1` enables. Photo turns then skip
+ * the Meta download and Vision call entirely and the processor answers with the
+ * deterministic paused line. PDFs keep using the local text extractor (no
+ * provider call), so Doc Lens PDF intake still works with the switch off.
+ */
 export function isOcrEnabled() {
-  // v1.23.1 hard-paused photo OCR in code; v1.28.8 restores the env-driven
-  // switch so receipts, logbooks and odometer photos are read again. PDFs keep
-  // using the local text extractor (no provider call).
-  return !/^(?:off|false|0)$/i.test(String(process.env.OCR_ENABLED || 'on'));
+  return /^(?:on|true|1)$/i.test(String(process.env.OCR_ENABLED || 'off'));
 }
 
 /** Re-enabled OCR answers instantly with an ack, then delivers the result. */

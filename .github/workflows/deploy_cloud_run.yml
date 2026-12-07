@@ -55,6 +55,9 @@ jobs:
       - name: Deploy to Cloud Run (build from source)
         if: steps.guard.outputs.skip == 'false'
         run: |
+          # v1.98.11 - cost audit: --cpu-throttling bills CPU only during
+          # requests. --min-instances=1 keeps the instance warm (idle cost is
+          # memory only) so background sweeps still run between traffic.
           gcloud run deploy saka-fleet \
             --source . \
             --region "${{ secrets.GCP_REGION }}" \
@@ -62,7 +65,7 @@ jobs:
             --allow-unauthenticated \
             --min-instances=1 \
             --cpu-boost \
-            --no-cpu-throttling \
+            --cpu-throttling \
             --quiet
           echo "Deployed $(git rev-parse --short HEAD) to saka-fleet (${{ secrets.GCP_REGION }})"
 

@@ -1,6 +1,13 @@
 {
-  "latest": "1.98.10",
+  "latest": "1.98.11",
   "entries": [
+    {
+      "version": "1.98.11",
+      "date": "2026-12-07",
+      "title": "Leaner operations, same Saka",
+      "preview": "Quieter servers, paused photo reading: behind-the-scenes housekeeping keeps cloud costs down. Records untouched.",
+      "summary": "An operations release focused on the bill, not the product. Photo reading is now switched off by default - if you send a photo of a receipt, Saka asks you to type the details or send a PDF instead, and PDFs are still read instantly. The background quality-check loop is paused during the testing phase. The server now uses CPU only while it is answering requests, and housekeeping jobs run less often, which cuts idle cloud costs substantially. Nothing about your records, reports, reminders or billing changes."
+    },
     {
       "version": "1.98.10",
       "date": "2026-12-02",
