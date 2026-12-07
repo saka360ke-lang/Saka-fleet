@@ -1220,7 +1220,7 @@ export async function sendProactiveWhatsApp(toPhone, text, kind = null, template
  * This is the live counterpart to the post-hoc friction evaluator: it rescues
  * users who are stuck mid-flow (the Oct-2026 "expense trap" class of bug).
  */
-export async function monitorActiveConversations(providedSupabase) {
+export async function monitorActiveConversations(providedSupabase, { sendFn = null } = {}) {
   const supabase = getSupabase(providedSupabase);
   const stallMinutes = Number(process.env.SENTINEL_STALL_MINUTES || 15);
   const maxNudges = Number(process.env.SENTINEL_MAX_NUDGES || 2);
@@ -1246,6 +1246,10 @@ export async function monitorActiveConversations(providedSupabase) {
 
   let nudged = 0;
   let inspected = 0;
+  // v1.98.12 — the processor injects the budget-guarded sender (index.js) so a
+  // stall nudge can never bypass the per-phone proactive cap; the direct
+  // transport stays the default for the cron endpoint and tests.
+  const sender = typeof sendFn === 'function' ? sendFn : sendProactiveWhatsApp;
 
   for (const row of rows) {
     try {
@@ -1297,7 +1301,7 @@ export async function monitorActiveConversations(providedSupabase) {
             : 'Still there? Reply to continue, or type Restart / Cancel.'
       });
 
-      const sent = await sendProactiveWhatsApp(phone, nudgeText);
+      const sent = await sender(phone, nudgeText);
       if (!sent) continue;
 
       // v1.32.3 — the nudge is a real assistant turn: persist it to the

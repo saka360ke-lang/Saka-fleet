@@ -176,14 +176,16 @@ for (const file of RATCHET_FILES) {
 // Baseline pinned at v1.63.1: 42 call sites across 12 files (7 converted in 2A +
 // 35 added in 2B). v1.97.0 adds ONE (subscriptions.manualOverride — the
 // superadmin manual tier override must invalidate the owner cache) → 43.
+// v1.98.12 adds ONE (reminders.refreshThreshold — a deduped threshold refresh
+// changes remaining/last-service facts) → 44.
 // The file count will change during structural refactors (e.g., Phase 6
 // whatsapp.js split). When it does, update the baseline AND confirm each new
 // file's site still invalidates - do not just bump the count.
-check('the rule-51 baseline is exactly 43 call sites in 12 files', totalCalls === 43, totalCalls);
+check('the rule-51 baseline is exactly 44 call sites in 12 files', totalCalls === 44, totalCalls);
 const REASONS = [
   ['src/services/entryLedger.js', ['ledger.relog', 'ledger.delete', 'ledger.restore']],
   ['src/services/quizEngine.js', ['quizEngine.vehicle_registration', 'quizEngine.logExpense', 'quizEngine.logEarnings', 'quizEngine.logMileage', 'quizEngine.logOperatingHours', 'quizEngine.editProfile', 'quizEngine.deleteAccount', 'quizEngine.emailUpdate']],
-  ['src/services/maintenanceReminders.js', ['reminders.createThreshold', 'reminders.createExpiry', 'reminders.sweep']],
+  ['src/services/maintenanceReminders.js', ['reminders.createThreshold', 'reminders.createExpiry', 'reminders.sweep', 'reminders.refreshThreshold']],
   ['src/services/vehicles.js', ['vehicles.assignDriver', 'vehicles.unassignDriver', 'vehicles.updateVehicleDetails', 'vehicles.deleteVehicle']],
   ['src/services/driverAssignments.js', ['driverAssignments.complianceCancelled', 'driverAssignments.submitCompliance', 'driverAssignments.accept']],
   ['src/services/receipts.js', ['receipts.record', 'receipts.delete']],
@@ -202,7 +204,7 @@ for (const [file, reasons] of REASONS) {
     check(`${file} pins reason ${reason}`, src.includes(`reason: '${reason}'`));
   }
 }
-check('all 43 call-site reasons are pinned', reasonCount === 43, reasonCount);
+check('all 44 call-site reasons are pinned', reasonCount === 44, reasonCount);
 
 console.log('\n=== 7. deliberately-left registry (rule-51 sweep, v1.63.1) ===');
 // These tables are NOT in section 177's snapshot. A future snapshot expansion

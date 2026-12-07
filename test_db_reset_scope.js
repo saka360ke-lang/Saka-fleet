@@ -172,6 +172,22 @@ function run() {
   assert(scriptSource.includes('DELETE FROM public.earnings_report_queue WHERE owner_id IN'), 'targeted cascade clears the report queue by owner (v1.92.0)');
   assert(scriptSource.includes('DELETE FROM public.overdue_digest_log WHERE owner_id IN'), 'targeted cascade clears digest episodes by owner (v1.92.0)');
 
+  console.log('--- Test 11: v1.98.12 proactive budget carriers ---');
+  const budgetMigrationSource = fs.readFileSync(path.join(here, 'scripts', 'run_proactive_budget_migration.js'), 'utf8');
+  const budgetServiceSource = fs.readFileSync(path.join(here, 'src', 'services', 'proactiveBudget.js'), 'utf8');
+  const indexSource = fs.readFileSync(path.join(here, 'index.js'), 'utf8');
+  assert(RESET_TABLES.includes('proactive_send_log'), 'proactive_send_log is in the wipe scope (v1.98.12)');
+  assert(truncateBlock().includes('public.proactive_send_log'), 'TRUNCATE covers public.proactive_send_log (v1.98.12)');
+  assert(scriptSource.includes('DELETE FROM public.proactive_send_log WHERE phone IN'), 'the targeted-phone cascade clears the proactive ledger (v1.98.12)');
+  assert(provisionSource.includes('public.proactive_send_log') && provisionSource.includes('ladder_quiet_until'),
+    'the staging schema carries both v1.98.12 carriers');
+  assert(budgetMigrationSource.includes('PROACTIVE_BUDGET_SQL'), 'the migration reuses the ONE DDL constant');
+  assert(budgetServiceSource.includes('ALTER TABLE public.reminders ADD COLUMN IF NOT EXISTS ladder_quiet_until'),
+    'the reminders quiet column is additive and idempotent');
+  assert(budgetServiceSource.includes('CREATE TABLE IF NOT EXISTS public.proactive_send_log'),
+    'the budget ledger DDL is idempotent');
+  assert(indexSource.includes('ensureProactiveBudgetSchema(supabase)'), 'the boot ensure is wired in index.js (v1.98.12)');
+
   console.log(`\n🎉 ${passed} reset-scope assertions passed.`);
 }
 

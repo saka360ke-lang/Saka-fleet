@@ -129,6 +129,8 @@ CREATE TABLE IF NOT EXISTS public.reminders (
   notified_5p boolean DEFAULT false,
   notified_0p boolean DEFAULT false,
   notified_overdue boolean DEFAULT false,
+  -- v1.98.12 — the post-date-edit quiet window (no post-resave ladder echo).
+  ladder_quiet_until timestamp with time zone,
   created_at timestamp with time zone DEFAULT now(),
   updated_at timestamp with time zone DEFAULT now()
 );
@@ -338,6 +340,17 @@ CREATE TABLE IF NOT EXISTS public.overdue_digest_log (
   created_at timestamp with time zone NOT NULL DEFAULT now(),
   updated_at timestamp with time zone NOT NULL DEFAULT now()
 );
+-- v1.98.12 — the proactive budget ledger (per-phone PROACTIVE_MAX_PER_DAY cap)
+-- and the in-place upgrade for an existing reminders table.
+ALTER TABLE public.reminders ADD COLUMN IF NOT EXISTS ladder_quiet_until timestamp with time zone;
+CREATE TABLE IF NOT EXISTS public.proactive_send_log (
+  id uuid DEFAULT gen_random_uuid() PRIMARY KEY,
+  phone text NOT NULL,
+  kind text NOT NULL DEFAULT 'proactive',
+  nairobi_day text NOT NULL,
+  sent_at timestamp with time zone DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_proactive_send_log_phone_day ON public.proactive_send_log(phone, nairobi_day);
 -- v1.77.0 (Phase 16) — the monthly PDF summary opt-in. A profiles table created
 -- before this release has no column yet; the ALTER upgrades it in place.
 ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS monthly_report_opt_in boolean NOT NULL DEFAULT false;

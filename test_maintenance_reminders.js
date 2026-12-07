@@ -305,6 +305,42 @@ async function run() {
   check(imperialEval.alerts.length === 1 && /mi\b/.test(imperialSent[0]), 'Imperial reminders display miles');
   check(/3,000 mi/.test(imperialSent[0]), 'Remaining distance is converted to miles for display');
 
+  console.log('\n--- Test 13: v1.98.12 threshold dedupe (one active row per vehicle/type/target) ---');
+  const dedupeMock = createMockSupabase();
+  const dedupeVehicle = makeVehicle({ id: 'veh-d1', current_mileage: 100000, owner_id: 'p-d1' });
+  const firstThreshold = await createThresholdReminder({
+    supabase: dedupeMock.client,
+    vehicle: dedupeVehicle,
+    profileId: 'p-d1',
+    reminderType: 'Oil change',
+    spec: parseThresholdSpec('at 103700 km'),
+    notes: 'first'
+  });
+  check(firstThreshold.ok && !firstThreshold.updated, 'The first threshold reminder inserts a fresh row');
+  check(dedupeMock.tables.reminders.length === 1, 'Exactly one Oil change row exists');
+  dedupeMock.tables.reminders[0].notified_75p = true; // pretend the 75p tier already fired
+  const secondThreshold = await createThresholdReminder({
+    supabase: dedupeMock.client,
+    vehicle: dedupeVehicle,
+    profileId: 'p-d1',
+    reminderType: 'Oil change',
+    spec: parseThresholdSpec('at 103700 km'),
+    notes: 'reset'
+  });
+  check(secondThreshold.ok && secondThreshold.updated === true, 'Re-setting the SAME reminder refreshes the existing row (no duplicate)');
+  check(dedupeMock.tables.reminders.length === 1 && dedupeMock.tables.reminders[0].notified_75p === true,
+    'Only ONE row remains and the consumed 75p stamp survives the refresh');
+  const differentTarget = await createThresholdReminder({
+    supabase: dedupeMock.client,
+    vehicle: dedupeVehicle,
+    profileId: 'p-d1',
+    reminderType: 'Oil change',
+    spec: parseThresholdSpec('at 110000 km'),
+    notes: 'next interval'
+  });
+  check(differentTarget.ok && dedupeMock.tables.reminders.length === 2, 'A DIFFERENT target is a different reminder (inserts separately)');
+
+
   console.log(`\n\u2705 ALL MAINTENANCE REMINDER TESTS PASSED (${passed} assertions).`);
   console.log('Stateless suite: no real database rows were created, so no cleanup is required.');
 }

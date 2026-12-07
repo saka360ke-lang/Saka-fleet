@@ -1,7 +1,7 @@
 {
   "name": "sakafleet-backend",
   "type": "module",
-  "version": "1.98.11",
+  "version": "1.98.12",
   "description": "Saka Fleet Backend",
   "main": "index.js",
   "scripts": {
@@ -61,6 +61,7 @@
     "migrate:incidents": "node scripts/run_incidents_migration.js",
     "migrate:web-onboard": "node scripts/run_web_onboarding_migration.js",
     "migrate:friction": "node scripts/run_friction_tracker_migration.js",
+    "migrate:proactive-budget": "node scripts/run_proactive_budget_migration.js",
     "migrate:support-tickets": "node scripts/run_support_tickets_migration.js",
     "migrate:care-console": "node scripts/run_care_console_migration.js",
     "migrate:care-ai": "node scripts/run_care_ai_migration.js",
@@ -76,6 +77,7 @@
     "synth:cases": "node scripts/generate_synthetic_cases.js",
     "audit:conv": "node scripts/audit_conv_coverage.js",
     "reconcile:country": "node scripts/reconcile_country.js",
+    "reconcile:threshold-reminders": "node scripts/reconcile_threshold_reminders.js",
     "reconcile:receipt-amounts": "node scripts/reconcile_receipt_amounts.js",
     "reconcile:profiles": "node scripts/reconcile_profiles.js",
     "reconcile:welcome-trials": "node scripts/reconcile_welcome_trials.js",

@@ -136,6 +136,15 @@ export const EXPIRY_TIERS = Object.freeze([
   { key: 'notified_30d', order: 4, minDays: 15, maxDays: 30, label: '30 days' }
 ]);
 
+/**
+ * v1.98.12 — after a REAL expiry date edit the whole ladder resets (the
+ * §28.4 contract) AND the reminder stays quiet for this long so the next
+ * 30-minute sweep cannot echo the tier the user just told us about (live
+ * 2026-12-06: a "29 days" insurance alert landed 7 minutes after the re-save).
+ * 0 disables the quiet window (the legacy reset-on-change behaviour).
+ */
+export const EXPIRY_LADDER_QUIET_MS = Math.max(0, Number(process.env.EXPIRY_LADDER_QUIET_MS || 24 * 60 * 60 * 1000));
+
 function escapeRegExp(text) {
   return String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
@@ -375,6 +384,48 @@ export async function createThresholdReminder({ supabase, vehicle, profileId = n
   const remaining = round1(target - current);
   const unitSystem = resolveVehicleUnitSystem(vehicle);
 
+  // v1.98.12 — ONE active threshold row per (vehicle, type, target): re-setting
+  // the same reminder REFRESHES it instead of minting a duplicate that could
+  // double-fire the same 75p/25p/5p/0p alert (live 2026-12-07: two "Oil change"
+  // rows for KAS628T, one stamped 75p and one not). Consumed tier flags are
+  // never touched — the audit trail survives.
+  try {
+    const { data: existingRows } = await supabase
+      .from('reminders')
+      .select('id')
+      .eq('vehicle_id', vehicle.id)
+      .eq('status', 'active')
+      .eq('reminder_type', reminderType)
+      .eq('threshold_unit', spec.kind)
+      .eq('target_value', target)
+      .limit(1);
+    const existing = Array.isArray(existingRows) ? existingRows[0] : existingRows;
+    if (existing?.id) {
+      const nowIso = new Date().toISOString();
+      const refresh = {
+        profile_id: profileId || null,
+        last_service_value: round1(current),
+        remaining_value: remaining,
+        remaining_updated_at: nowIso,
+        display_unit: spec.kind === 'hours' ? 'hours' : (unitSystem === 'imperial' ? 'mi' : 'km'),
+        notes: notes || null,
+        label: sanitizeEntryLabel(label),
+        updated_at: nowIso
+      };
+      let { error: refreshError } = await supabase.from('reminders').update(refresh).eq('id', existing.id);
+      if (refreshError && /column|schema|does not exist/i.test(refreshError.message || '')) {
+        const { label: _dropped, ...legacyRefresh } = refresh;
+        ({ error: refreshError } = await supabase.from('reminders').update(legacyRefresh).eq('id', existing.id));
+      }
+      if (!refreshError) {
+        markUserDataChanged({ supabase, ownerId: vehicle?.owner_id || profileId || null, reason: 'reminders.refreshThreshold' });
+        return { ok: true, updated: true, reminder: { id: existing.id, ...refresh } };
+      }
+    }
+  } catch (dedupeErr) {
+    console.warn('[maintenanceReminders] threshold dedupe lookup skipped:', dedupeErr.message);
+  }
+
   const row = {
     vehicle_id: vehicle.id,
     profile_id: profileId,
@@ -410,11 +461,12 @@ export async function createThresholdReminder({ supabase, vehicle, profileId = n
 }
 
 /**
- * Strip the ladder flags from an upsert so an UNCHANGED due date keeps its
- * already-consumed tiers (v1.73.2, 12A — §28.4 reset-on-change contract).
+ * Strip the ladder state from an upsert so an UNCHANGED due date keeps its
+ * already-consumed tiers AND its quiet window (v1.73.2, 12A — §28.4
+ * reset-on-change contract; v1.98.12 adds ladder_quiet_until to the strip).
  */
 function expiryRowWithoutTierFlags(row = {}) {
-  const { notified_30d, notified_14d, notified_7d, notified_24h, notified_overdue, ...rest } = row;
+  const { notified_30d, notified_14d, notified_7d, notified_24h, notified_overdue, ladder_quiet_until, ...rest } = row;
   return rest;
 }
 
@@ -472,6 +524,7 @@ export async function createExpiryReminder({
     notified_7d: false,
     notified_24h: false,
     notified_overdue: false,
+    ladder_quiet_until: null,
     remaining_value: daysUntilDue(dueDate),
     remaining_updated_at: nowIso,
     updated_at: nowIso
@@ -502,12 +555,21 @@ export async function createExpiryReminder({
   // resets the whole ladder exactly as before.
   const dateChanged = !existingId || !existingDueDate || existingDueDate !== dueDate;
   const ladderReset = Boolean(existingId) && dateChanged;
+  // v1.98.12 (operator Amendment 2) — layer ONE of the anti-spam architecture:
+  // a date edit resets the ladder but the reminder stays quiet for
+  // EXPIRY_LADDER_QUIET_MS so the next sweep cannot echo the edit. The quiet is
+  // audited exactly ONCE here (EXPIRY_LADDER_QUIET), never per sweep.
+  const quietUntil = dateChanged && EXPIRY_LADDER_QUIET_MS > 0
+    ? new Date(Date.now() + EXPIRY_LADDER_QUIET_MS).toISOString()
+    : null;
 
   if (existingId) {
-    const updateRow = dateChanged ? row : expiryRowWithoutTierFlags(row);
+    const updateRow = dateChanged
+      ? { ...row, ...(quietUntil ? { ladder_quiet_until: quietUntil } : {}) }
+      : expiryRowWithoutTierFlags(row);
     let { error } = await supabase.from('reminders').update(updateRow).eq('id', existingId);
     if (error && /column|schema|does not exist/i.test(error.message || '')) {
-      const { label: _dropped, ...legacy } = updateRow;
+      const { label: _dropped, ladder_quiet_until: _quiet, ...legacy } = updateRow;
       ({ error } = await supabase.from('reminders').update(legacy).eq('id', existingId));
     }
     if (error) {
@@ -515,9 +577,10 @@ export async function createExpiryReminder({
       return { ok: false, error: error.message };
     }
   } else {
-    let { data: inserted, error } = await supabase.from('reminders').insert([row]).select();
+    const insertRow = quietUntil ? { ...row, ladder_quiet_until: quietUntil } : row;
+    let { data: inserted, error } = await supabase.from('reminders').insert([insertRow]).select();
     if (error && /column|schema|does not exist/i.test(error.message || '')) {
-      const { label: _dropped, ...legacy } = row;
+      const { label: _dropped, ladder_quiet_until: _quiet, ...legacy } = insertRow;
       ({ data: inserted, error } = await supabase.from('reminders').insert([legacy]).select());
     }
     if (error) {
@@ -535,6 +598,27 @@ export async function createExpiryReminder({
       await supabase.from('vehicles').update({ [column]: dueDate, updated_at: nowIso }).eq('id', vehicle.id);
     } catch (syncErr) {
       console.warn('[maintenanceReminders] Linked expiry sync skipped:', syncErr.message);
+    }
+  }
+
+  // v1.98.12 (Amendment 2) — EXACTLY ONE audit row per date-EDIT reset (never
+  // one per sweep, never one for creation): the reminder is now inside its
+  // quiet window because an EXISTING ladder was reset by a date change.
+  if (ladderReset && quietUntil && existingId) {
+    try {
+      await supabase.from('admin_audit_logs').insert([{
+        admin_phone: 'SENTINEL',
+        action: 'EXPIRY_LADDER_QUIET',
+        details: {
+          reminder_id: existingId,
+          category: resolvedCategory,
+          due_date: dueDate,
+          quiet_until: quietUntil,
+          reason: 'date_edit'
+        }
+      }]);
+    } catch (err) {
+      console.warn('[maintenanceReminders] EXPIRY_LADDER_QUIET audit skipped:', err.message);
     }
   }
 
@@ -789,6 +873,15 @@ export async function evaluateExpiryReminders({ supabase, sendFn = null, canDeli
 
       const tier = nextExpiryTier(daysLeft, rem);
       if (!tier) continue;
+
+      // v1.98.12 (Amendment 2) — layer ONE: a specific reminder inside its
+      // post-edit quiet window is skipped silently. The quiet was already
+      // audited ONCE at edit time (EXPIRY_LADDER_QUIET); the sweep never
+      // re-audits and never burns the tier.
+      if (rem.ladder_quiet_until) {
+        const quietUntilMs = new Date(rem.ladder_quiet_until).getTime();
+        if (Number.isFinite(quietUntilMs) && quietUntilMs > now.getTime()) continue;
+      }
 
       const isDriver = String(rem.subject_type || '').toLowerCase() === 'driver';
       const vehicle = rem.vehicle_id ? vehicleById.get(rem.vehicle_id) : null;

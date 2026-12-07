@@ -56,6 +56,8 @@ export const RESET_TABLES = [
   'chat_sessions',
   'saka_dynamic_rules',
   'pending_owner_notifications',
+  // v1.98.12 — the proactive budget ledger (per-phone 2/day anti-spam cap).
+  'proactive_send_log',
   // v1.92.0 (Phase 29) — the seller's Final Earnings Report queue + the
   // overdue-digest episode ledger.
   'earnings_report_queue',
@@ -206,6 +208,8 @@ export async function executeDatabaseReset({ targetPhone = null, verbose = true,
         DELETE FROM public.private_earnings WHERE vehicle_id IN (SELECT id FROM public.vehicles WHERE owner_phone IN ('${cleanPhone}', '${altPhone}'));
         DELETE FROM public.passbook_transfers WHERE vehicle_id IN (SELECT id FROM public.vehicles WHERE owner_phone IN ('${cleanPhone}', '${altPhone}'));
         DELETE FROM public.pending_owner_notifications WHERE vehicle_id IN (SELECT id FROM public.vehicles WHERE owner_phone IN ('${cleanPhone}', '${altPhone}'));
+        -- v1.98.12 — the proactive budget ledger for this phone (digits-only key).
+        DELETE FROM public.proactive_send_log WHERE phone IN (regexp_replace('${cleanPhone}', '\\D', '', 'g'), regexp_replace('${altPhone}', '\\D', '', 'g'));
         -- v1.92.0 (Phase 29) — the earnings-report queue and digest episodes for this phone.
         DELETE FROM public.earnings_report_queue WHERE owner_id IN (SELECT id FROM public.profiles WHERE phone_number IN ('${cleanPhone}', '${altPhone}'));
         DELETE FROM public.overdue_digest_log WHERE owner_id IN (SELECT id FROM public.profiles WHERE phone_number IN ('${cleanPhone}', '${altPhone}'));
@@ -248,6 +252,7 @@ export async function executeDatabaseReset({ targetPhone = null, verbose = true,
           public.chat_sessions,
           public.saka_dynamic_rules,
           public.pending_owner_notifications,
+          public.proactive_send_log,
           public.earnings_report_queue,
           public.overdue_digest_log,
           public.passbook_transfers,

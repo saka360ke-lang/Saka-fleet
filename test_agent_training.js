@@ -434,6 +434,14 @@ check(/Narrative pre-fills are engine-determined facts/.test(await import('./src
   check(Boolean(guidanceForFlow('registration-draft')) && DEFAULT_SAKA_CORE_PROMPT.includes(guidanceForFlow('registration-draft')),
     'the parked-draft guidance renders into the core prompt (rule 60)');
 
+  console.log('\n--- v1.98.12: proactive budget breaker copy (rule 13) ---');
+  const { PROACTIVE_BUDGET_BREAKER_COPY } = await import('./src/services/flowKnowledge.js');
+  const { breakerCopy } = await import('./src/services/proactiveBudget.js');
+  check(typeof PROACTIVE_BUDGET_BREAKER_COPY === 'string' && /I'll stop messaging you for now/.test(PROACTIVE_BUDGET_BREAKER_COPY) && /hi/.test(PROACTIVE_BUDGET_BREAKER_COPY),
+    'the proactive budget breaker copy is the operator-approved line (v1.98.12)');
+  check(breakerCopy() === PROACTIVE_BUDGET_BREAKER_COPY,
+    'the guarded sender uses the flowKnowledge copy verbatim (prompt/code cannot drift)');
+
   console.log(`\n\u2705 ALL AGENT TRAINING TESTS PASSED (${passed} assertions).`);
   console.log('Stateless suite: no real database rows were created, so no cleanup is required.');
 }

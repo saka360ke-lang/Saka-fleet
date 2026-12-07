@@ -48,6 +48,8 @@ const STATLESS_SUITES = [
   'test_odometer_answer.js',
   // v1.56.4 - friction-point tracker (pending/deployed + 4h auto-clear + log).
   'test_friction_tracker.js',
+  // v1.98.12 - proactive budget: per-phone 2/day cap + once-per-day breaker.
+  'test_proactive_budget.js',
   // v1.57.0 - per-country learning buckets (Uganda != Italy).
   'test_country_learnings.js',
   // v1.57.1 - coupon false-positive + trial capacity regressions.

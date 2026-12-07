@@ -106,6 +106,8 @@ import { processPendingFollowUps } from './src/services/followups.js';
 import { handlePaystackEvent } from './src/services/subscriptions.js';
 import { ensureSubscriptionSchema } from './src/db/subscriptionSchema.js';
 import { runTrialLifecycleSweep } from './src/services/trialEngine.js';
+// v1.98.12 — the per-phone proactive budget + the once-per-day breaker line.
+import { ensureProactiveBudgetSchema, createProactiveSender } from './src/services/proactiveBudget.js';
 
 // 1. Initialize Fastify Server
 // v1.90.0 (Phase 28B) — trustProxy lets request.ip resolve through the Google
@@ -237,6 +239,15 @@ function logWebhookEnvParity() {
   }
 }
 
+// v1.98.12 — ONE guarded sender for every business-initiated (proactive) lane:
+// the per-phone PROACTIVE_MAX_PER_DAY (2) Nairobi-day budget + a once-per-day
+// breaker line. Replies to USER-INITIATED turns never pass through here.
+// sendMetaWhatsAppMessage is a hoisted function declaration (defined below).
+const sendProactiveGuarded = createProactiveSender({
+  supabase,
+  sendFn: (phone, text, kind, templateVars) => sendMetaWhatsAppMessage(phone, text, kind, templateVars)
+});
+
 // Worker: Process 5-Minute Delayed Owner Notifications
 async function processPendingOwnerNotifications() {
   try {
@@ -261,16 +272,21 @@ async function processPendingOwnerNotifications() {
       const driverName = item.driver?.full_name || item.driver?.phone_number || 'Assigned Driver';
       const plate = item.vehicle?.plate_number || 'Vehicle';
 
-      if (ownerPhone && canDeliverVehicleAlert(ownerPhone, item.vehicle)) {
-        const msg = `🔔 *Driver Activity Summary (${plate})*\nDriver *${driverName}* submitted:\n👉 ${item.details_summary}`;
-        // v1.63.1 — Phase 1 completion: window-safe proactive kind (fallback text above is byte-identical).
-        await sendMetaWhatsAppMessage(ownerPhone, msg, 'driver_activity', { plate, driver: driverName });
-      }
-
-      await supabase
+      // v1.98.12 — claim-first: mark the row processed BEFORE the send so a
+      // failed stamp can never re-send the same notice on the next 60 s tick
+      // (at-most-once beats a 60-second spam loop; a failed claim sends nothing).
+      const claim = await supabase
         .from('pending_owner_notifications')
         .update({ processed: true })
         .eq('id', item.id);
+      if (claim.error) continue;
+
+      if (ownerPhone && canDeliverVehicleAlert(ownerPhone, item.vehicle)) {
+        const msg = `🔔 *Driver Activity Summary (${plate})*\nDriver *${driverName}* submitted:\n👉 ${item.details_summary}`;
+        // v1.63.1 — Phase 1 completion: window-safe proactive kind (fallback text above is byte-identical).
+        // v1.98.12 — rides the budget-guarded sender (never over PROACTIVE_MAX_PER_DAY).
+        await sendProactiveGuarded(ownerPhone, msg, 'driver_activity', { plate, driver: driverName });
+      }
     }
   } catch (err) {
     console.error('Error processing pending owner notifications:', err);
@@ -304,7 +320,7 @@ setInterval(() => {
 setInterval(async () => {
   // v1.98.7 — only the CURRENT revision runs background loops (zombie guard).
   if (!(await backgroundLoopsAllowed(supabase))) return;
-  runTrialLifecycleSweep({ supabase, sendWhatsAppFn: sendMetaWhatsAppMessage }).catch(err => {
+  runTrialLifecycleSweep({ supabase, sendWhatsAppFn: sendProactiveGuarded }).catch(err => {
     console.error('[Worker] Error processing trial lifecycle sweep:', err);
   });
 }, 15 * 60 * 1000); // Check every 15 minutes
@@ -341,7 +357,8 @@ async function runMaintenanceReminderSweep() {
   try {
     const result = await runReminderSweep({
       supabase,
-      sendFn: (phone, text, _vehicle, kind, templateVars) => sendMetaWhatsAppMessage(phone, text, kind, templateVars),
+      // v1.98.12 — every expiry/threshold/digest send rides the guarded sender.
+      sendFn: (phone, text, _vehicle, kind, templateVars) => sendProactiveGuarded(phone, text, kind, templateVars),
       canDeliver: canDeliverVehicleAlert
     });
     if (result?.alerts) {
@@ -362,7 +379,8 @@ async function runWeeklyReportSweep() {
   try {
     const result = await runWeeklyReportsSweep({
       supabase,
-      sendFn: (phone, text, _profile, kind) => sendMetaWhatsAppMessage(phone, text, kind)
+      // v1.98.12 — the guarded sender caps weekly summaries under the same budget.
+      sendFn: (phone, text, _profile, kind) => sendProactiveGuarded(phone, text, kind)
     });
     if (result?.sent) {
       console.log(`[WeeklyReports] sent ${result.sent} weekly summary(ies) for ${result.date} (${result.skippedEmpty} empty garage(s), ${result.failed} failed).`);
@@ -1041,7 +1059,8 @@ setInterval(async () => {
 // Sentinel Real-Time Conversation Recovery Loop — rescues users stalled mid-quiz.
 setInterval(async () => {
   try {
-    await monitorActiveConversations(supabase);
+    // v1.98.12 — stall nudges ride the budget-guarded sender too.
+    await monitorActiveConversations(supabase, { sendFn: sendProactiveGuarded });
   } catch (err) {
     console.warn('[Sentinel Stall Monitor Warning]:', err.message);
   }
@@ -1482,6 +1501,8 @@ const start = async () => {
     await ensureChatSessionsTable(supabase);
     await ensureFeatureNoticeSchema(supabase);
     await ensureContactNudgeSchema(supabase);
+    // v1.98.12 — proactive budget ledger + the reminders quiet column (rule 50).
+    await ensureProactiveBudgetSchema(supabase);
     await ensureWebOnboardOtpTable(supabase);
     await ensureDashboardTable(supabase);
     // v1.91.0 (Phase 28A) — the admin impersonation store (30-minute read-only).

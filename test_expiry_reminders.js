@@ -165,8 +165,16 @@ async function run() {
   check(linkedMock.tables.vehicles[0].insurance_expiry === '2026-11-20', 'Linked vehicle insurance column is kept in sync');
   check(linkedMock.deletes.some((d) => d.table === 'user_context_cache' && d.col === 'owner_id' && d.val === 'p1'), 'createExpiryReminder invalidates the owner cache (v1.63.1)');
 
+  // v1.98.12 — a CREATED reminder also opens the quiet window (Amendment 2
+  // layer ONE): the first sweep silently skips it, then the tier fires once.
+  const createdQuietMs = new Date(linkedMock.tables.reminders[0].ladder_quiet_until || 0).getTime();
+  check(Number.isFinite(createdQuietMs) && createdQuietMs > Date.now(), 'A newly created expiry opens the quiet window (v1.98.12)');
+  const creationSweep = await evaluateExpiryReminders({ supabase: linkedMock.client, sendFn: async () => {}, now });
+  check(creationSweep.dispatched === 0 && linkedMock.tables.reminders[0].notified_30d === false,
+    'The first sweep after creation is quiet (no echo of the date the user just saved)');
+  linkedMock.tables.reminders[0].ladder_quiet_until = null; // simulate the 24 h window ending
   await evaluateExpiryReminders({ supabase: linkedMock.client, sendFn: async () => {}, now });
-  check(linkedMock.tables.reminders[0].notified_30d === true, 'First sweep flags the 30-day tier');
+  check(linkedMock.tables.reminders[0].notified_30d === true, 'Once the quiet window ends the 30-day tier fires exactly once');
 
   const updated = await createExpiryReminder({
     supabase: linkedMock.client,
@@ -248,6 +256,11 @@ async function run() {
     && driverMock.tables.reminders[0].category === 'driver_license'
     && driverMock.tables.reminders[0].linked_column === 'profiles.driver_license_expiry',
     'Driver reminder is linked to the profile licence column');
+
+  // v1.98.12 — the sync just opened the reminder's quiet window (Amendment 2);
+  // clear it to exercise the ladder (the quiet path itself is proven in Test 3
+  // and the dedicated quiet-window block below).
+  driverMock.tables.reminders[0].ladder_quiet_until = null;
 
   const driverSent = [];
   const driverEval = await evaluateExpiryReminders({
@@ -365,6 +378,55 @@ async function run() {
   check(changedDate.ok && changedDate.ladderReset === true, 'A changed expiry resets the whole ladder');
   check(guardMock.tables.reminders[0].notified_30d === false && guardMock.tables.reminders[0].due_date === '2026-12-20',
     'A changed expiry clears every consumed tier and stores the new date');
+
+  // v1.98.12 — Amendment 2, layer ONE: the per-reminder quiet window.
+  const quietUntilMs = new Date(guardMock.tables.reminders[0].ladder_quiet_until || 0).getTime();
+  check(Number.isFinite(quietUntilMs) && quietUntilMs > Date.now(),
+    'A changed expiry opens the 24 h ladder quiet window (ladder_quiet_until)');
+  const quietAudits = (guardMock.tables.admin_audit_logs || []).filter((row) => row.action === 'EXPIRY_LADDER_QUIET');
+  check(quietAudits.length === 1, 'EXPIRY_LADDER_QUIET is audited EXACTLY once per edit (never per sweep)');
+  guardMock.tables.reminders[0].ladder_quiet_until = '2099-01-01T00:00:00.000Z';
+  const sameDateAgain = await createExpiryReminder({
+    supabase: guardMock.client,
+    vehicle: guardMock.tables.vehicles[0],
+    reminderType: 'Insurance Renewal',
+    category: 'insurance',
+    spec: { ok: true, localDate: '2026-12-20' },
+    linkedColumn: 'vehicles.insurance_expiry'
+  });
+  check(sameDateAgain.ok && sameDateAgain.ladderReset === false && guardMock.tables.reminders[0].ladder_quiet_until === '2099-01-01T00:00:00.000Z',
+    'An unchanged-date upsert never overwrites the quiet window');
+
+  const quietSweepMock = createMockSupabase({
+    reminders: [{
+      id: 'rq1',
+      vehicle_id: 'vq1',
+      profile_id: 'pq1',
+      reminder_type: 'Insurance Renewal',
+      category: 'insurance',
+      kind: 'expiry',
+      threshold_unit: 'date',
+      due_date: '2026-12-27',
+      status: 'active',
+      notified_30d: false, notified_14d: false, notified_7d: false, notified_24h: false, notified_overdue: false,
+      ladder_quiet_until: '2027-01-01T00:00:00.000Z'
+    }],
+    vehicles: [{ id: 'vq1', plate_number: 'KDA 123A', owner_id: 'pq1' }],
+    profiles: [{ id: 'pq1', phone_number: '+254700000001' }],
+    expiry_notification_log: [],
+    admin_audit_logs: []
+  });
+  const quietNow = new Date('2026-12-07T09:00:00+03:00'); // 20 days out -> 30d tier window
+  const quietSends = [];
+  const quietSweep = await evaluateExpiryReminders({ supabase: quietSweepMock.client, sendFn: async (_phone, text) => { quietSends.push(text); }, now: quietNow });
+  check(quietSends.length === 0 && quietSweep.dispatched === 0,
+    'A reminder inside ladder_quiet_until is skipped silently (no send, no stamp)');
+  check(quietSweepMock.tables.reminders[0].notified_30d === false, 'The quiet skip does not burn the 30-day tier');
+  quietSweepMock.tables.reminders[0].ladder_quiet_until = '2026-12-01T00:00:00.000Z';
+  const afterQuiet = await evaluateExpiryReminders({ supabase: quietSweepMock.client, sendFn: async (_phone, text) => { quietSends.push(text); }, now: quietNow });
+  check(quietSends.length === 1 && afterQuiet.dispatched === 1, 'Once the quiet window passes the current tier fires exactly once');
+  check(quietSweepMock.tables.reminders[0].notified_30d === true, 'The fired tier is stamped');
+
 
   console.log(`\n\u2705 ALL EXPIRY REMINDER TESTS PASSED (${passed} assertions).`);
   console.log('Stateless suite: no real database rows were created, so no cleanup is required.');

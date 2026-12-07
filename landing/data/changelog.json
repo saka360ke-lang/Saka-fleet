@@ -1,6 +1,13 @@
 {
-  "latest": "1.98.11",
+  "latest": "1.98.12",
   "entries": [
+    {
+      "version": "1.98.12",
+      "date": "2026-12-07",
+      "title": "No more reminder spam",
+      "preview": "Saka now sends at most 2 background messages a day per number, with a polite one-time pause note. Records untouched.",
+      "summary": "A reliability release for your peace of mind. Background messages such as insurance and service reminders are now capped at 2 per day per phone number. If that limit is reached, Saka sends one short, polite note saying it will pause until you message first - and then stays quiet until the next day. Editing a reminder date also no longer triggers an immediate repeat of the reminder you just set. Duplicate service reminders were merged so the same alert can never arrive twice. Nothing about your records, reports or billing changes."
+    },
     {
       "version": "1.98.11",
       "date": "2026-12-07",

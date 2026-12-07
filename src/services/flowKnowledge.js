@@ -492,6 +492,15 @@ export const VEHICLE_GONE_COPY = Object.freeze({
 });
 
 /**
+ * v1.98.12 — the proactive-budget breaker line (operator Amendment 3, anti-spam).
+ * The engine sends EXACTLY this copy ONCE per 24 h exhaustion event; every
+ * later suppressed proactive send in that Nairobi day stays silent. DATA ONLY:
+ * proactiveBudget.js imports this constant and the tests pin it, so the copy
+ * can never drift between code and documentation (rule 13).
+ */
+export const PROACTIVE_BUDGET_BREAKER_COPY = "I'll stop messaging you for now. Reply 'hi' when you need me.";
+
+/**
  * The ONE decision for the completion-card logbook line (v1.93.0, Task 2).
  * A stash line always wins (it reports a real engine outcome), a document
  * already captured is never re-requested, and the storage promise is only made
